@@ -9,6 +9,21 @@
 
 ## 快速开始
 
+### 方式一：直接拉预构建镜像（推荐，不用源码）
+
+```bash
+docker compose -f docker-compose.hub.yml up -d
+```
+
+镜像已发布到 Docker Hub：
+
+| 镜像 | 压缩体积 |
+|---|---|
+| [`nickill/manga-club-webapp`](https://hub.docker.com/r/nickill/manga-club-webapp) | 61.8 MB |
+| [`nickill/manga-club-ocr`](https://hub.docker.com/r/nickill/manga-club-ocr) | 778.9 MB |
+
+### 方式二：本地构建
+
 ```bash
 cp .env.example .env      # 按需改 MANGA_TOKEN
 docker compose up -d --build
@@ -98,6 +113,22 @@ cloudflared tunnel --url http://127.0.0.1:8080
 ```
 
 或者按命名隧道方式绑自己的域名，见项目根目录的隧道脚本。
+
+## 更新镜像到 Docker Hub
+
+改了代码后重新发布：
+
+```bash
+docker login -u nickill
+
+docker build -t nickill/manga-club-webapp:latest .
+docker build -t nickill/manga-club-ocr:latest ./ocr
+
+docker push nickill/manga-club-webapp:latest
+docker push nickill/manga-club-ocr:latest
+```
+
+`docker-compose.hub.yml` 里的镜像名要跟 Docker Hub 账号一致，换账号时记得一起改。
 
 ## 安全提醒
 

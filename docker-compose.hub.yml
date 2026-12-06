@@ -1,0 +1,60 @@
+name: manga-club-translate
+
+# 直接拉取 Docker Hub 预构建镜像，无需本地构建、无需源码。
+# 用法：
+#   docker compose -f docker-compose.hub.yml up -d
+#
+# 镜像页：
+#   https://hub.docker.com/r/nickill/manga-club-webapp
+#   https://hub.docker.com/r/nickill/manga-club-ocr
+
+services:
+  # ---------- OCR 服务（内部 8000，不对外暴露） ----------
+  ocr:
+    image: nickill/manga-club-ocr:latest
+    container_name: manga-ocr
+    environment:
+      PORT: "8000"
+      AUTO_DOWNLOAD_MODELS: "${AUTO_DOWNLOAD_MODELS:-1}"
+    volumes:
+      # 模型约 2.8GB，放在命名卷里，重建容器不会重新下载
+      - ocr-models:/app/models
+      - ocr-uploads:/app/uploads
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
+
+  # ---------- Web 控制台（对外 8080） ----------
+  webapp:
+    image: nickill/manga-club-webapp:latest
+    container_name: manga-webapp
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      MANGA_TOKEN: "${MANGA_TOKEN:-}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_OCR_URL: "http://ocr:8000"
+      MANGA_OUT: "/data/outputs"
+    volumes:
+      - ./outputs:/data/outputs
+    depends_on:
+      ocr:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)'
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  ocr-models:
+  ocr-uploads:
