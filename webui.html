@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一键汉化 · manga-club-translate</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --line:#e3e6ea; --line2:#eef1f4;
+    --ink:#1a1d21; --ink2:#5b636d; --ink3:#8b939d;
+    --accent:#2f6df6; --accent-soft:#eaf0ff;
+    --ok:#12a150; --warn:#e08600; --bad:#d93a3a;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;cursor:pointer}
+  input,select{font:inherit;color:inherit}
+
+  /* ---------- 顶栏 ---------- */
+  .top{
+    display:flex;align-items:center;gap:16px;
+    padding:0 20px;height:56px;background:var(--card);
+    border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:15px;letter-spacing:.2px}
+  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--accent)}
+  .lights{display:flex;gap:14px;margin-left:auto;align-items:center;flex-wrap:wrap}
+  .light{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2);white-space:nowrap}
+  .light i{width:7px;height:7px;border-radius:50%;background:var(--ink3);display:block}
+  .light.ok i{background:var(--ok)} .light.bad i{background:var(--bad)}
+  .light.warn i{background:var(--warn)}
+  .path{font-size:12px;color:var(--ink3);font-family:ui-monospace,Menlo,Consolas,monospace;
+        max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* ---------- 布局 ---------- */
+  .wrap{display:grid;grid-template-columns:320px minmax(0,1fr);gap:16px;padding:16px;align-items:start}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+  .card h2{margin:0;padding:12px 14px;font-size:13px;font-weight:650;color:var(--ink2);
+           border-bottom:1px solid var(--line2);display:flex;align-items:center;gap:8px}
+  .card h2 .sub{margin-left:auto;font-weight:400;color:var(--ink3);font-size:12px}
+
+  /* ---------- 搜索 ---------- */
+  .searchbar{display:flex;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line2)}
+  .searchbar input{flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);
+    border-radius:8px;outline:none;background:#fbfcfd}
+  .searchbar input:focus{border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px var(--accent-soft)}
+  .btn{padding:8px 13px;border:1px solid var(--line);background:#fff;border-radius:8px;color:var(--ink);white-space:nowrap}
+  .btn:hover{border-color:#cfd5dc;background:#fafbfc}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.primary:hover{background:#255edb}
+  .btn.primary:disabled{background:#b9c6e6;border-color:#b9c6e6;cursor:not-allowed}
+  .btn:disabled{opacity:.45;cursor:not-allowed;pointer-events:none}
+  .btn.ghost{background:transparent;border-color:transparent;color:var(--ink2)}
+  .btn.ghost:hover{background:#f0f2f5}
+  .btn.sm{padding:5px 9px;font-size:12.5px}
+
+  .results{max-height:calc(100vh - 300px);overflow:auto}
+  .item{display:flex;gap:10px;padding:9px 14px;cursor:pointer;border-bottom:1px solid var(--line2)}
+  .item:hover{background:#fafbfd}
+  .item.active{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)}
+  .item .cv{width:38px;height:52px;flex:0 0 38px;border-radius:4px;background:#eceff3;object-fit:cover}
+  .item .tx{min-width:0}
+  .item .t{font-size:13.5px;font-weight:550;line-height:1.35;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .item .u{font-size:11.5px;color:var(--ink3);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .empty{padding:26px 14px;text-align:center;color:var(--ink3);font-size:13px}
+
+  /* ---------- 章节 ---------- */
+  .head{padding:14px;display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--line2)}
+  .head .cv{width:56px;height:76px;border-radius:6px;background:#eceff3;object-fit:cover}
+  .head h1{margin:0;font-size:17px;font-weight:650;line-height:1.3}
+  .head .meta{font-size:12.5px;color:var(--ink3);margin-top:3px;word-break:break-all}
+
+  .toolbar{display:flex;gap:8px;align-items:center;padding:10px 14px;flex-wrap:wrap;
+           border-bottom:1px solid var(--line2);background:#fcfcfd}
+  .toolbar .sp{flex:1}
+  .count{font-size:12.5px;color:var(--ink2)}
+  .count b{color:var(--accent)}
+  .range{display:flex;gap:6px;align-items:center}
+  .range input{width:120px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:#fff;outline:none}
+  .range input:focus{border-color:var(--accent)}
+
+  .grid{display:flex;flex-wrap:wrap;gap:7px;padding:14px;max-height:min(46vh,420px);overflow:auto}
+  .chip{
+    padding:6px 11px;border:1px solid var(--line);border-radius:999px;background:#fff;
+    font-size:12.5px;color:var(--ink2);user-select:none;transition:.08s;
+  }
+  .chip:hover{border-color:#c3cdda}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .chip.on:hover{background:#255edb}
+
+  /* ---------- 设置 ---------- */
+  details.set{border-top:1px solid var(--line2)}
+  details.set>summary{padding:11px 14px;cursor:pointer;font-size:13px;color:var(--ink2);
+    list-style:none;display:flex;align-items:center;gap:6px}
+  details.set>summary::-webkit-details-marker{display:none}
+  details.set>summary::before{content:"▸";color:var(--ink3);transition:.15s}
+  details.set[open]>summary::before{transform:rotate(90deg)}
+  .fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;padding:2px 14px 16px}
+  .field label{display:block;font-size:12px;color:var(--ink3);margin-bottom:4px}
+  .field input,.field select{width:100%;padding:7px 9px;border:1px solid var(--line);
+    border-radius:7px;background:#fbfcfd;outline:none}
+  .field input:focus,.field select:focus{border-color:var(--accent);background:#fff}
+  .field.wide{grid-column:1/-1}
+  .hint{font-size:11.5px;color:var(--ink3);margin-top:4px;line-height:1.45}
+  .check{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);padding-top:20px}
+
+  /* ---------- 操作条 ---------- */
+  .actions{display:flex;gap:10px;align-items:center;padding:13px 14px;border-top:1px solid var(--line2);
+           background:#fcfcfd;border-radius:0 0 var(--radius) var(--radius)}
+  .actions .sp{flex:1}
+
+  /* ---------- 任务 ---------- */
+  .prog{height:6px;background:#eceff3;border-radius:999px;overflow:hidden;margin:0 14px}
+  .prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s;border-radius:999px}
+  .prog.indet i{width:35%!important;animation:slide 1.3s infinite ease-in-out}
+  @keyframes slide{0%{margin-left:-35%}100%{margin-left:100%}}
+  .stat{display:flex;gap:10px;align-items:center;padding:12px 14px 6px;font-size:13px;color:var(--ink2)}
+  .stat .badge{padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
+  .badge.running{background:var(--accent-soft);color:var(--accent)}
+  .badge.done{background:#e7f7ee;color:var(--ok)}
+  .badge.failed{background:#fdeaea;color:var(--bad)}
+  .badge.stopped{background:#f1f2f4;color:var(--ink2)}
+  .badge.queued{background:#fff4e0;color:var(--warn)}
+
+  .logbox{margin:10px 14px 14px;background:#1c2128;color:#cdd6e0;border-radius:8px;
+    padding:11px 13px;font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;
+    max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+  .logbox .e{color:#ff8080}
+  .logbox .ok{color:#79d18c}
+
+  .files{padding:0 14px 14px;display:flex;flex-direction:column;gap:8px}
+  .file{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
+    border-radius:8px;background:#fbfcfd}
+  .file .n{flex:1;min-width:0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .file .s{font-size:12px;color:var(--ink3)}
+  a.dl{color:var(--accent);text-decoration:none;font-size:12.5px;font-weight:600}
+  a.dl:hover{text-decoration:underline}
+
+  /* ---------- 预览 ---------- */
+  .modal{position:fixed;inset:0;background:rgba(15,18,22,.86);z-index:60;display:none;
+    flex-direction:column;padding:14px}
+  .modal.on{display:flex}
+  .modal .bar{display:flex;gap:10px;align-items:center;color:#e6ebf1;font-size:13px;padding:0 2px 10px}
+  .modal .bar .sp{flex:1}
+  .modal .bar button{background:#2c333c;border:1px solid #3b434e;color:#dfe6ee;border-radius:7px;padding:6px 11px}
+  .modal .body{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px;align-items:center}
+  .modal img{max-width:min(880px,100%);border-radius:6px;background:#fff}
+
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);opacity:0;
+    background:#1c2128;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;
+    transition:.25s;pointer-events:none;z-index:80}
+  .toast.on{opacity:1;transform:translate(-50%,0)}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);
+    border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* ---------- 列表翻页 ---------- */
+  .browsebar{display:flex;align-items:center;gap:8px;padding:8px 12px;
+    border-top:1px solid var(--line2);flex-wrap:wrap}
+  .pager{display:flex;align-items:center;gap:6px;margin-left:auto}
+  .pager .pgInfo{font-size:12.5px;color:var(--ink2);min-width:52px;text-align:center;white-space:nowrap}
+  .pager .btn{min-width:34px;text-align:center}
+
+  /* 长列表给个「还能滚」的暗示，否则用户以为话数就这么多 */
+  .grid{scrollbar-width:thin}
+  .grid::-webkit-scrollbar{width:8px}
+  .grid::-webkit-scrollbar-thumb{background:#d6dbe2;border-radius:4px}
+  .grid::-webkit-scrollbar-thumb:hover{background:#c2c9d3}
+
+  /* ---------- 移动端 ---------- */
+  @media(max-width:760px){
+    .top{height:auto;min-height:52px;padding:8px 12px;flex-wrap:wrap;gap:8px}
+    .brand{font-size:14px}
+    .lights{width:100%;margin-left:0;gap:10px;justify-content:space-between}
+    .light{font-size:12px}
+    .path{display:none}
+    #mirrorBar{margin:8px 10px!important;padding:8px 11px!important;font-size:12px}
+    .wrap{grid-template-columns:1fr;padding:10px;gap:10px}
+    .results{max-height:46vh}
+    .searchbar{padding:10px 12px}
+    .searchbar input{font-size:16px}          /* iOS 聚焦不自动放大 */
+    .item{padding:10px 12px}
+    .item .cv{width:44px;height:60px;flex-basis:44px}
+    .item .t{font-size:14px}
+    .head{padding:12px}
+    .head h1{font-size:16px}
+    .toolbar{gap:6px;padding:8px 12px}
+    .range{flex:1 1 100%;min-width:0}
+    .range input{flex:1;width:auto;min-width:0;padding:8px}
+    .grid{max-height:52vh;padding:12px;gap:8px}
+    /* 手指比鼠标粗：chip 至少 36px 高，否则点三下中两次 */
+    .chip{padding:9px 14px;font-size:13px;min-height:36px;display:inline-flex;align-items:center}
+    .actions{flex-wrap:wrap;gap:8px;padding:12px}
+    .actions .sp{display:none}
+    .actions #btnRun{width:100%;padding:12px;font-size:15px}
+    .field input,.field select{font-size:16px}
+    .files .file{flex-wrap:wrap;gap:6px}
+    .logbox{max-height:38vh;font-size:12px;margin:8px 12px 12px}
+    .prog{margin:0 12px}
+    .stat{padding:10px 12px 6px;flex-wrap:wrap}
+    .modal{padding:8px}
+    .modal .bar{flex-wrap:wrap;gap:6px;font-size:12px;padding-bottom:8px}
+    .modal .bar .sp{display:none}
+    .modal .bar button{padding:8px 12px}
+    .modal img{max-width:100%;border-radius:4px}
+    .toast{left:12px;right:12px;transform:translateY(20px);text-align:center}
+    .toast.on{transform:translateY(0)}
+  }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="brand"><span class="dot"></span>一键汉化</div>
+  <div class="lights">
+    <div class="light" id="ltOcr"><i></i><span>OCR 服务</span></div>
+    <div class="light" id="ltSite"><i></i><span>站点</span></div>
+    <div class="light" id="ltFont"><i></i><span>字体</span></div>
+    <span class="path" id="outPath"></span>
+    <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
+  </div>
+</div>
+
+<div id="mirrorBar" style="display:none;margin:0 16px;padding:9px 14px;border-radius:8px;
+     background:#fff6e5;border:1px solid #f0d9a8;color:#8a5b00;font-size:12.5px"></div>
+
+<div class="wrap">
+  <!-- 左：选漫画 -->
+  <div class="card">
+    <h2>① 选漫画<span class="sub" id="srcCount"></span></h2>
+    <div class="searchbar">
+      <input id="q" placeholder="搜标题，例如 secret class" onkeydown="if(event.key==='Enter')doSearch()">
+      <button class="btn" onclick="doSearch()">搜索</button>
+    </div>
+    <div class="results" id="results">
+      <div class="empty">输入关键词搜索，或点下面的「站上最新」翻列表</div>
+    </div>
+    <div class="browsebar">
+      <button class="btn sm ghost" id="btnBrowse" onclick="doBrowse(1)">站上最新 →</button>
+      <div class="pager" id="pager" style="display:none">
+        <button class="btn sm" id="pgPrev" onclick="browsePage(-1)" title="上一页">←</button>
+        <span class="pgInfo" id="pgInfo">第 1 页</span>
+        <button class="btn sm" id="pgNext" onclick="browsePage(1)" title="下一页">→</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右：选话 + 设置 + 跑 -->
+  <div class="card" id="rightCard">
+    <h2>② 选话<span class="sub" id="chSub">还没选漫画</span></h2>
+    <div class="head" id="mangaHead" style="display:none">
+      <img class="cv" id="mCover" alt="" onerror="this.style.display='none'">
+      <div style="min-width:0">
+        <h1 id="mTitle"></h1>
+        <div class="meta" id="mUrl"></div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn sm" onclick="selAll(true)">全选</button>
+      <button class="btn sm" onclick="selAll(false)">清空</button>
+      <button class="btn sm" onclick="selInvert()">反选</button>
+      <button class="btn sm" id="btnSort" onclick="toggleSort()" title="切换正序 / 倒序">正序 ↑</button>
+      <span class="range">
+        <input id="rangeIn" placeholder="3-8,12" onkeydown="if(event.key==='Enter')selRange()">
+        <button class="btn sm" onclick="selRange()">按范围选</button>
+      </span>
+      <span class="sp"></span>
+      <span class="count">已选 <b id="selCount">0</b> 话</span>
+    </div>
+
+    <div class="grid" id="chapters">
+      <div class="empty" style="width:100%">先在左边点一本漫画</div>
+    </div>
+
+    <details class="set" id="setBox">
+      <summary>③ 设置（一般不用动）</summary>
+      <div class="fields">
+        <div class="field">
+          <label>识别 / 翻译引擎</label>
+          <select id="optEngine" onchange="onEngineChange()">
+            <option value="local" selected>本地服务（manga-ocr，免费）</option>
+            <option value="umi">Umi-OCR（本机）</option>
+            <option value="ocr">本地 RapidOCR（零成本）</option>
+            <option value="paddle">PaddleOCR（在线）</option>
+            <option value="ppocr">PP-OCR（在线）</option>
+            <option value="vision">视觉大模型（按图计费）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>本地服务地址</label>
+          <input id="optLocalUrl" placeholder="http://127.0.0.1:8000">
+          <div class="hint">manga-ocr 服务，默认 8000</div>
+        </div>
+        <div class="field">
+          <label>出图方式</label>
+          <select id="optRender">
+            <option value="self" selected>本工具嵌字（可调字号）</option>
+            <option value="service">服务端直接出图</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>下载并发</label>
+          <input id="optDl" type="number" min="1" max="16" value="4">
+        </div>
+        <div class="field">
+          <label>翻译并发</label>
+          <input id="optTr" type="number" min="1" max="8" value="3">
+        </div>
+        <div class="field">
+          <label>只翻某几页（可空）</label>
+          <input id="optPages" placeholder="1-5,8">
+        </div>
+        <div class="field wide">
+          <label>Cookie（站点人机校验时要）</label>
+          <input id="optCookie" placeholder="cf_clearance=xxxx; 其他=yyy">
+          <div class="hint">浏览器里过了 Cloudflare 验证后，从开发者工具复制整条 Cookie 粘进来。站点直接返回 403 时只有这个办法。</div>
+        </div>
+        <div class="field wide">
+          <label>代理（可空）</label>
+          <input id="optProxy" placeholder="http://127.0.0.1:7890">
+        </div>
+        <div class="field check"><input type="checkbox" id="optMerge" checked><label style="margin:0">合成一本合集 CBZ</label></div>
+        <div class="field check"><input type="checkbox" id="optKeep" checked><label style="margin:0">保留原图</label></div>
+        <div class="field check"><input type="checkbox" id="optOver"><label style="margin:0">重下重翻（忽略缓存）</label></div>
+        <div class="field check"><input type="checkbox" id="optHq"><label style="margin:0">极致精度（VLM，慢）</label></div>
+      </div>
+    </details>
+
+    <div class="actions">
+      <span class="count" id="planText">还没选漫画</span>
+      <span class="sp"></span>
+      <button class="btn primary" id="btnRun" onclick="startJob()" disabled>开始汉化</button>
+    </div>
+  </div>
+</div>
+
+<!-- 任务 -->
+<div class="wrap" id="jobWrap" style="display:none;padding-top:0">
+  <div class="card" style="grid-column:1/-1">
+    <h2>④ 任务<span class="sub" id="jobId"></span></h2>
+    <div class="stat">
+      <span class="badge queued" id="jBadge">排队</span>
+      <span id="jStage">准备中…</span>
+      <span class="sp" style="flex:1"></span>
+      <span id="jElapsed" style="color:var(--ink3);font-size:12.5px"></span>
+      <button class="btn sm" id="btnStop" onclick="stopJob()">停止</button>
+    </div>
+    <div class="prog" id="jProg"><i></i></div>
+    <div class="logbox" id="jLog"></div>
+    <div class="files" id="jFiles"></div>
+  </div>
+</div>
+
+<!-- 预览 -->
+<div class="modal" id="modal">
+  <div class="bar">
+    <span id="mvTitle"></span>
+    <span class="sp"></span>
+    <span id="mvPos"></span>
+    <button onclick="mvStep(-1)">← 上一页</button>
+    <button onclick="mvStep(1)">下一页 →</button>
+    <button onclick="closeModal()">关闭</button>
+  </div>
+  <div class="body" id="mvBody"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = {
+  manga: null,           // {title,url,cover}
+  chapters: [],          // [{number,label,url}]  始终是后端给的升序
+  view: [],              // 按当前排序（正序/倒序）排好的，渲染用这个
+  sel: new Set(),
+  lastIdx: -1,
+  desc: localStorage.getItem('manga.sort') === 'desc',
+  browsePage: 1, hasMore: false, listMode: '',
+  job: null,
+  logIdx: 0,
+  timer: null,
+  pages: [], mvIdx: 0,
+};
+
+function toast(msg, ms = 2200) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms);
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// 解析接口响应：服务休眠/隧道重建时会返回 HTML（<!doctype...），直接 .json()
+// 会抛出莫名其妙的 "Unexpected token '<'"。这里给出可读提示并抛规范错误。
+async function apiJson(r) {
+  const ct = r.headers.get('content-type') || '';
+  if (!r.ok || !ct.includes('json')) {
+    let detail = '';
+    try { detail = (await r.json()).detail || ''; } catch (_) {}
+    if (!detail) detail = r.status + ' ' + (r.statusText || '');
+    if (ct.includes('html') || (!r.ok && r.status >= 500)) {
+      detail = '服务可能正在重启（沙盒休眠后会自动恢复），请稍点「重新检测」再试';
+    }
+    throw new Error(detail);
+  }
+  return r.json();
+}
+function fmtSize(n) {
+  if (n > 1 << 20) return (n / (1 << 20)).toFixed(1) + ' MB';
+  if (n > 1 << 10) return (n / (1 << 10)).toFixed(0) + ' KB';
+  return n + ' B';
+}
+
+/* ---------------- 体检 ---------------- */
+async function checkHealth(manual) {
+  if (manual) toast('检测中…', 900);
+  try {
+    const r = await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
+    const d = await r.json();
+    setLight('ltOcr', d.ocr.ok, d.ocr.ok ? 'OCR 服务在线' : 'OCR 服务未启动');
+    $('ltOcr').title = d.ocr.url + ' · ' + (d.ocr.detail || '');
+    setLight('ltSite', d.site.ok, d.site.ok ? '站点可达' : '站点被拦');
+    $('ltSite').title = d.site.base + ' · ' + (d.site.detail || '');
+    // 只有本地/内网地址才算「演示镜像站」；manga18fx 等真实源即使不是官方域名也正常显示
+    let isMirror = false;
+    try {
+      const u = new URL(d.site.base || '');
+      isMirror = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname)
+        || /:\d{2,5}$/.test(u.host) || !!u.port;
+    } catch (e) { isMirror = false; }
+    const bar = $('mirrorBar');
+    if (isMirror) {
+      bar.style.display = 'block';
+      bar.innerHTML = '当前连的是<b>本地镜像站</b>（演示 / 联调用），不是线上真实数据。' +
+        '切回真站：去掉 <code>MANGA_BASE</code> 环境变量重启本服务。';
+      $('ltSite').querySelector('span').textContent += '（镜像）';
+      $('ltSite').title = '当前站点：' + d.site.base + '\n' + (d.site.detail || '');
+    } else if (!d.site.ok) {
+      // 真站被 Cloudflare 人机校验拦住：给出可操作的指引
+      bar.style.display = 'block';
+      bar.innerHTML = '<b>当前站点未通过访问校验</b>（返回 403）。推荐改用免校验的<b>真实数据源</b>：' +
+        '启动服务时设 <code>MANGA_BASE=https://manga18fx.com</code>，站点灯转绿、可直接搜到真实漫画并在线汉化观看。' +
+        '若坚持用官方 manga18.club：在本机浏览器过验证后把 <code>cf_clearance</code> 填进「③ 设置 → Cookie」，' +
+        '且需让请求从已验证的 IP 出去（代理）。' +
+        '<br><span style="color:#a06a00">' + esc(d.site.detail || '') + '</span>';
+    } else {
+      bar.style.display = 'none';
+    }
+    setLight('ltFont', d.fonts_ok, d.fonts_ok ? '字体就绪' : '缺中文字体');
+    $('ltFont').title = d.font || '';
+    $('outPath').textContent = '产物：' + (d.out_dir || 'outputs');
+    $('outPath').title = '服务端产物目录（相对程序目录）';
+    if (manual) toast(d.ocr.ok ? '本地 OCR 服务正常' : '本地 OCR 服务连不上：' + d.ocr.detail, 3000);
+  } catch (e) {
+    setLight('ltOcr', null, '检测失败');
+  }
+}
+function setLight(id, ok, text) {
+  const el = $(id);
+  el.classList.remove('ok', 'bad', 'warn');
+  if (ok === true) el.classList.add('ok');
+  else if (ok === false) el.classList.add('bad');
+  el.querySelector('span').textContent = text;
+}
+
+/* ---------------- 选漫画 ---------------- */
+async function doSearch() {
+  const q = $('q').value.trim();
+  if (!q) return toast('先输个关键词');
+  const box = $('results');
+  state.listMode = 'search';
+  $('pager').style.display = 'none';       // 搜索结果没有「下一页」这回事
+  box.innerHTML = '<div class="empty"><span class="spin"></span> 搜索中…</div>';
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q) +
+                          '&cookie=' + encodeURIComponent($('optCookie').value.trim()) +
+                          '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const d = await r.json();
+    renderList(d.items || [], '搜到 ' + (d.items || []).length + ' 本');
+    if (!(d.items || []).length) {
+      box.innerHTML = '<div class="empty">没搜到。换个关键词，或直接把漫画主页地址粘到下面。</div>';
+    }
+  } catch (e) {
+    box.innerHTML = '<div class="empty">搜索失败：' + esc(e.message) + '</div>';
+  }
+}
+
+// 翻站点列表。page 从 1 开始。
+// 后端对同一页做了 10 分钟缓存 + 1.5 秒最小间隔，所以这里连点也打不爆站点；
+// 前端这层只是把按钮先按住，别让人以为没反应。
+async function doBrowse(page) {
+  page = Math.max(1, page || 1);
+  const box = $('results');
+  state.listMode = 'browse';
+  $('btnBrowse').disabled = true;
+  $('pgPrev').disabled = true;
+  $('pgNext').disabled = true;
+  box.innerHTML = '<div class="empty"><span class="spin"></span> 拉列表…</div>';
+  try {
+    const r = await fetch('/api/browse?page=' + page +
+                          '&cookie=' + encodeURIComponent($('optCookie').value.trim()) +
+                          '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const d = await r.json();
+    state.browsePage = d.page || page;
+    state.hasMore = !!d.has_more;
+    const n = (d.items || []).length;
+    renderList(d.items || [], '第 ' + state.browsePage + ' 页 · ' + n + ' 本' +
+               (d.cached ? ' · 缓存' : ''));
+    $('pager').style.display = 'flex';
+    $('pgInfo').textContent = '第 ' + state.browsePage + ' 页';
+    $('pgPrev').disabled = state.browsePage <= 1;
+    $('pgNext').disabled = !state.hasMore;
+    if (d.cached) toast('这页是缓存，没有再打站点', 1500);
+  } catch (e) {
+    box.innerHTML = '<div class="empty">列表拉不到：' + esc(e.message) + '</div>';
+    $('pager').style.display = 'none';
+  } finally {
+    $('btnBrowse').disabled = false;
+  }
+}
+
+function browsePage(delta) {
+  const p = (state.browsePage || 1) + delta;
+  if (p < 1) return;
+  doBrowse(p);
+}
+
+function renderList(items, label) {
+  $('srcCount').textContent = label || '';
+  const box = $('results');
+  if (!items.length) { box.innerHTML = '<div class="empty">空</div>'; return; }
+  box.innerHTML = items.map((it, i) => `
+    <div class="item" data-i="${i}" onclick="pickManga(${i})">
+      ${it.cover ? `<img class="cv" src="/api/cover?url=${encodeURIComponent(it.cover)}&cookie=${encodeURIComponent(($('optCookie')||{}).value||'')}&proxy=${encodeURIComponent(($('optProxy')||{}).value||'')}" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="cv"></div>'}
+      <div class="tx"><div class="t">${esc(it.title)}</div>
+      <div class="u">${esc((it.url || '').replace(/^https?:\/\/[^/]+/, ''))}</div></div>
+    </div>`).join('');
+  state.list = items;
+}
+
+async function pickManga(i) {
+  const it = state.list[i];
+  document.querySelectorAll('.item').forEach(el =>
+    el.classList.toggle('active', +el.dataset.i === i));
+  $('mangaHead').style.display = 'flex';
+  $('mTitle').textContent = it.title;
+  $('mUrl').textContent = it.url;
+  $('mCover').style.display = '';
+  $('mCover').src = it.cover || '';
+  $('chapters').innerHTML = '<div class="empty" style="width:100%"><span class="spin"></span> 拉章节…</div>';
+  $('chSub').textContent = '加载中…';
+  try {
+    const r = await fetch('/api/chapters?url=' + encodeURIComponent(it.url) +
+                          '&cookie=' + encodeURIComponent($('optCookie').value.trim()) +
+                          '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const d = await r.json();
+    state.manga = { title: d.title || it.title, url: d.url || it.url, cover: d.cover || it.cover };
+    state.chapters = d.chapters || [];
+    state.sel.clear(); state.lastIdx = -1;
+    $('mTitle').textContent = state.manga.title;
+    const n = state.chapters.length;
+    const decl = d.declared || 0;
+    $('chSub').textContent = '共 ' + n + ' 话' + (decl > n ? ' · 站点写 ' + decl : '');
+    $('chSub').title = decl > n
+      ? '站点页面写着共 ' + decl + ' 话，这里只解析到 ' + n + ' 话 —— 列表可能是分页/懒加载的'
+      : '已解析全部 ' + n + ' 话';
+    if (decl > n) toast('站点写着共 ' + decl + ' 话，只解析到 ' + n + ' 话', 4000);
+    renderChapters();
+  } catch (e) {
+    $('chapters').innerHTML = '<div class="empty" style="width:100%">章节拉不到：' + esc(e.message) +
+      '<br><span style="font-size:12px">站点要人机校验时，把 Cookie 填进「设置」再试。</span></div>';
+    $('chSub').textContent = '失败';
+  }
+}
+
+function renderChapters() {
+  const g = $('chapters');
+  if (!state.chapters.length) {
+    state.view = [];
+    g.innerHTML = '<div class="empty" style="width:100%">这本没解析到章节</div>';
+    return;
+  }
+  // 后端一律按话号升序给；倒序只是显示顺序变了，state.chapters 不动，
+  // 所以「按范围选」「全选」这些逻辑不用跟着改。
+  state.view = state.desc ? state.chapters.slice().reverse() : state.chapters.slice();
+  g.innerHTML = state.view.map((c, i) => {
+    const label = c.label || ('Chapter ' + c.number);
+    const short = label.replace(/^chapter\s*/i, 'Ch ');
+    return `<span class="chip ${state.sel.has(c.number) ? 'on' : ''}" data-i="${i}"
+              data-n="${c.number}" title="${esc(label)}">${esc(short)}</span>`;
+  }).join('');
+  g.querySelectorAll('.chip').forEach(el => {
+    el.onclick = ev => onChip(+el.dataset.i, ev.shiftKey);
+  });
+  updateCount();
+}
+
+// 正序 / 倒序。选择记在 localStorage，下次打开还是你习惯的那个方向。
+function toggleSort() {
+  state.desc = !state.desc;
+  localStorage.setItem('manga.sort', state.desc ? 'desc' : 'asc');
+  syncSortBtn();
+  renderChapters();
+  $('chapters').scrollTop = 0;
+  toast(state.desc ? '倒序：最新话在前' : '正序：第 1 话在前', 1200);
+}
+
+function syncSortBtn() {
+  const b = $('btnSort');
+  b.textContent = state.desc ? '倒序 ↓' : '正序 ↑';
+  b.title = state.desc ? '当前倒序（最新在前），点一下改正序'
+                       : '当前正序（第 1 话在前），点一下改倒序';
+}
+
+function onChip(i, shift) {
+  const nums = state.view.map(c => c.number);
+  if (shift && state.lastIdx >= 0) {
+    const [a, b] = [Math.min(state.lastIdx, i), Math.max(state.lastIdx, i)];
+    const on = !state.sel.has(nums[i]);
+    for (let k = a; k <= b; k++) on ? state.sel.add(nums[k]) : state.sel.delete(nums[k]);
+  } else {
+    const n = nums[i];
+    state.sel.has(n) ? state.sel.delete(n) : state.sel.add(n);
+  }
+  state.lastIdx = i;
+  renderChapters();
+}
+
+function selAll(on) {
+  state.sel.clear();
+  if (on) state.chapters.forEach(c => state.sel.add(c.number));
+  renderChapters();
+}
+function selInvert() {
+  const all = state.chapters.map(c => c.number);
+  state.sel = new Set(all.filter(n => !state.sel.has(n)));
+  renderChapters();
+}
+function selRange() {
+  const spec = $('rangeIn').value.trim();
+  if (!spec) return;
+  const nums = state.chapters.map(c => c.number);
+  let picked = [];
+  try {
+    picked = parseSpec(spec, nums);
+  } catch (e) { return toast('范围写法不对，例：3-8,12'); }
+  state.sel = new Set(picked);
+  renderChapters();
+  toast('按范围选中 ' + picked.length + ' 话');
+}
+// 和 core.parse_chapter_spec 同一套语义：3-8 / 12 / 15- / 1,3,5
+function parseSpec(spec, nums) {
+  const out = new Set();
+  const sorted = [...nums].sort((a, b) => a - b);
+  spec.split(/[,，\s]+/).filter(Boolean).forEach(tok => {
+    let m;
+    if ((m = tok.match(/^(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)$/))) {
+      const [a, b] = [+m[1], +m[2]];
+      sorted.forEach(n => { if (n >= a && n <= b) out.add(n); });
+    } else if ((m = tok.match(/^(\d+(?:\.\d+)?)-$/))) {
+      const a = +m[1];
+      sorted.forEach(n => { if (n >= a) out.add(n); });
+    } else if ((m = tok.match(/^-(\d+(?:\.\d+)?)$/))) {
+      const b = +m[1];
+      sorted.forEach(n => { if (n <= b) out.add(n); });
+    } else if ((m = tok.match(/^(\d+(?:\.\d+)?)$/))) {
+      if (nums.includes(+m[1])) out.add(+m[1]);
+    } else throw new Error('bad');
+  });
+  return [...out].sort((a, b) => a - b);
+}
+
+function updateCount() {
+  const n = state.sel.size;
+  $('selCount').textContent = n;
+  const has = !!state.manga && n > 0;
+  $('btnRun').disabled = !has;
+  $('planText').textContent = !state.manga ? '还没选漫画'
+    : (n ? `《${state.manga.title}》· ${n} 话 · 输出到 中文版/` : '一话都没选');
+}
+
+/* ---------------- 设置 ---------------- */
+function onEngineChange() {
+  const v = $('optEngine').value;
+  $('optLocalUrl').disabled = !(v === 'local');
+}
+
+function collectOpts() {
+  return {
+    engine: $('optEngine').value,
+    local_url: $('optLocalUrl').value.trim() || undefined,
+    local_render: $('optRender').value,
+    local_hq: $('optHq').checked,
+    dl_jobs: +$('optDl').value || 4,
+    tr_jobs: +$('optTr').value || 3,
+    pages: $('optPages').value.trim(),
+    cookie: $('optCookie').value.trim(),
+    proxy: $('optProxy').value.trim(),
+    merge: $('optMerge').checked,
+    keep_images: $('optKeep').checked,
+    overwrite: $('optOver').checked,
+  };
+}
+
+/* ---------------- 跑 ---------------- */
+async function startJob() {
+  if (!state.manga || !state.sel.size) return;
+  const opts = collectOpts();
+  if (opts.engine === 'local' && !opts.local_url) {
+    const h = await apiJson(await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim())));
+    opts.local_url = h.ocr.url;
+  }
+  $('btnRun').disabled = true;
+  try {
+    const r = await fetch('/api/jobs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: state.manga.url, title: state.manga.title,
+        chapters: [...state.sel].sort((a, b) => a - b), opts,
+      }),
+    });
+    const d = await apiJson(r);
+    state.job = d.id; state.logIdx = 0;
+    $('jobWrap').style.display = '';
+    $('jobId').textContent = '#' + d.id;
+    $('jLog').textContent = '';
+    $('jFiles').innerHTML = '';
+    $('btnStop').disabled = false;
+    $('jStage').style.color = '';
+    $('jBadge').className = 'badge queued';
+    $('jBadge').textContent = '排队';
+    $('jStage').textContent = '准备中…';
+    $('jProg').classList.add('indet');
+    $('jProg').querySelector('i').style.width = '';
+    $('jobWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    clearInterval(state.timer);
+    state.timer = setInterval(poll, 800);
+    poll();
+  } catch (e) {
+    toast('启动失败：' + e.message, 3500);
+    $('btnRun').disabled = false;
+  }
+}
+
+async function poll() {
+  if (!state.job) return;
+  try {
+    const r = await fetch(`/api/jobs/${state.job}?since=${state.logIdx}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    state.logIdx = d.log_index;
+    if (d.logs && d.logs.length) appendLog(d.logs);
+
+    const badge = $('jBadge');
+    badge.className = 'badge ' + d.status;
+    badge.textContent = ({ queued: '排队', running: '进行中', done: '完成', failed: '失败', stopped: '已停止' })[d.status] || d.status;
+
+    $('jStage').textContent = d.stage
+      ? `${d.stage} ${d.total ? d.done + ' / ' + d.total : ''}`
+      : (d.status === 'running' ? '准备中…' : '');
+    $('jElapsed').textContent = d.elapsed ? d.elapsed + 's' : '';
+
+    const p = $('jProg');
+    if (d.status === 'running' && d.total > 0) {
+      p.classList.remove('indet');
+      p.querySelector('i').style.width = Math.min(100, d.done / d.total * 100) + '%';
+    } else if (d.status === 'done' || d.status === 'stopped') {
+      p.classList.remove('indet');
+      p.querySelector('i').style.width = '100%';
+    } else if (d.status === 'failed') {
+      p.classList.remove('indet');
+      p.querySelector('i').style.width = '100%';
+      p.querySelector('i').style.background = 'var(--bad)';
+    }
+    if (d.error && (d.status === 'failed' || d.status === 'done')) {
+      $('jStage').textContent = d.error;
+      $('jStage').style.color = d.status === 'failed' ? 'var(--bad)' : 'var(--warn)';
+    }
+
+    if (['done', 'failed', 'stopped'].includes(d.status)) {
+      clearInterval(state.timer);
+      state.timer = null;
+      $('btnStop').disabled = true;
+      $('btnRun').disabled = false;
+      loadFiles();
+      if (d.status === 'done') toast('完成：' + (d.report?.manga || '') + ' 出成品了');
+    }
+  } catch (e) { /* 轮询失败不吵人 */ }
+}
+
+function appendLog(lines) {
+  const box = $('jLog');
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const frag = document.createDocumentFragment();
+  lines.forEach(l => {
+    const span = document.createElement('span');
+    if (/^\S*\s*×|失败|错误|Error/.test(l)) span.className = 'e';
+    else if (/√|完成：|→/.test(l)) span.className = 'ok';
+    span.textContent = l + '\n';
+    frag.appendChild(span);
+  });
+  box.appendChild(frag);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function stopJob() {
+  if (!state.job) return;
+  $('btnStop').disabled = true;
+  await fetch(`/api/jobs/${state.job}/stop`, { method: 'POST' });
+  toast('已请求停止');
+}
+
+async function loadFiles() {
+  if (!state.job) return;
+  const r = await fetch(`/api/jobs/${state.job}/files`);
+  if (!r.ok) return;
+  const d = await r.json();
+  const box = $('jFiles');
+  if (!d.files.length) { box.innerHTML = ''; return; }
+  const total = d.files.reduce((s, f) => s + f.size, 0);
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px;padding:6px 2px">
+      <b style="font-size:13px">成品 ${d.files.length} 个</b>
+      <span style="color:var(--ink3);font-size:12.5px">${fmtSize(total)}</span>
+      <span style="flex:1"></span>
+      <a class="dl" href="/api/zip/${state.job}">打包下载全部 ↓</a>
+      <button class="btn sm" onclick="openPreview()">在线翻页</button>
+    </div>` + d.files.map(f => `
+    <div class="file">
+      <span class="n">${esc(f.name)}</span>
+      <span class="s">${fmtSize(f.size)}</span>
+      <a class="dl" href="/api/download?rel=${encodeURIComponent(f.rel)}">下载</a>
+    </div>`).join('');
+}
+
+/* ---------------- 预览 ---------------- */
+async function openPreview() {
+  if (!state.manga) return;
+  const first = [...state.sel].sort((a, b) => a - b)[0];
+  if (!first) return;
+  try {
+    const r = await fetch(`/api/pages?url=${encodeURIComponent(state.manga.url)}` +
+      `&chapter=${first}&title=${encodeURIComponent(state.manga.title)}` +
+      `&cookie=${encodeURIComponent($('optCookie').value.trim())}` +
+      `&proxy=${encodeURIComponent($('optProxy').value.trim())}`);
+    if (!r.ok) throw new Error((await r.json()).detail || '没有可预览的页');
+    const d = await r.json();
+    state.pages = d.pages; state.mvIdx = 0;
+    $('modal').classList.add('on');
+    $('mvTitle').textContent = `${d.title} · Chapter ${first}` + (d.translated ? ' · 中文版' : ' · 原图');
+    showPage();
+  } catch (e) { toast(e.message, 3000); }
+}
+function showPage() {
+  const p = state.pages[state.mvIdx];
+  if (!p) return;
+  $('mvBody').innerHTML = `<img src="/api/img?rel=${encodeURIComponent(p.rel)}" alt="">`;
+  $('mvPos').textContent = `${state.mvIdx + 1} / ${state.pages.length}`;
+  $('mvBody').scrollTop = 0;
+}
+function mvStep(d) {
+  const n = state.mvIdx + d;
+  if (n < 0 || n >= state.pages.length) return;
+  state.mvIdx = n; showPage();
+}
+function closeModal() { $('modal').classList.remove('on'); $('mvBody').innerHTML = ''; }
+document.addEventListener('keydown', e => {
+  if (!$('modal').classList.contains('on')) return;
+  if (e.key === 'Escape') closeModal();
+  if (e.key === 'ArrowRight') mvStep(1);
+  if (e.key === 'ArrowLeft') mvStep(-1);
+});
+
+/* ---------------- 启动 ---------------- */
+(async function init() {
+  syncSortBtn();
+  await checkHealth(false);
+  const h = await (await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim()))).json();
+  $('optLocalUrl').value = h.ocr.url;
+  setInterval(() => checkHealth(false), 30000);
+})();
+</script>
+</body>
+</html>

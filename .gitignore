@@ -1,0 +1,20 @@
+# 敏感信息：访问口令、隧道地址（含口令）
+.token
+.public_url
+/tmp/token.txt
+
+# 运行产物与缓存
+outputs/
+__pycache__/
+*.pyc
+.mt_cache.json
+debug/
+
+# 本地 IDE / 系统文件
+.vscode/
+.idea/
+.DS_Store
+*.log
+
+# 测试产生的临时文件
+.pytest_cache/
