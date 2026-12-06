@@ -1,0 +1,114 @@
+# Docker 部署
+
+两种镜像，`docker-compose.yml` 一把起。
+
+| 服务 | 镜像 | 端口 | 作用 |
+|---|---|---|---|
+| `webapp` | `manga-club-webapp` | 8080 | 网页控制台，对外唯一入口 |
+| `ocr` | `manga-club-ocr` | 8000 | OCR + 离线翻译，仅容器网络内可达 |
+
+## 快速开始
+
+```bash
+cp .env.example .env      # 按需改 MANGA_TOKEN
+docker compose up -d --build
+docker compose logs -f webapp
+```
+
+打开 `http://localhost:8080`（设了 `MANGA_TOKEN` 则访问 `http://localhost:8080/?t=你的口令`）。
+
+首次启动 OCR 容器会自动下载约 2.8GB 模型到 `ocr-models` 卷，下载完自动拉起服务，无需手动重启。看进度：
+
+```bash
+docker compose logs -f ocr
+```
+
+## 关于模型体积
+
+模型（NLLB / opus-mt / PP-OCRv5）合计 3.8GB，**没有打进镜像**——镜像只含代码和 Python 依赖，模型挂在命名卷 `ocr-models` 上。这样：
+
+- 镜像小、推送快
+- 重建镜像不用重下模型
+- 想换模型只删卷不动镜像
+
+如果宿主机上已有现成模型目录，可以改成绑定挂载，省掉下载：
+
+```yaml
+# docker-compose.yml 的 ocr.volumes
+- /path/to/manga-ocr/models:/app/models
+```
+
+## 镜像体积参考
+
+| 镜像 | 大小 | 说明 |
+|---|---|---|
+| `manga-club-webapp` | 181 MB | python-slim + fastapi / requests / bs4 |
+| `manga-club-ocr` | 2.51 GB | CPU torch + transformers + onnxruntime + opencv + argostranslate |
+
+OCR 镜像偏大，是翻译链路绕不开 `torch` 导致的：
+
+- `argostranslate` 依赖 `stanza`，`stanza` 依赖 `torch`
+- `translator.py` 的 opus-mt / NLLB 翻译直接 `import transformers`，缺了它 `_translate_en` 会**静默返回原文**（表现为「OCR 正常但译文等于原文」，很难查）
+
+两者都固定装 **CPU 版** torch。这一步很关键：如果不显式指定 CPU 源，pip 会拉 CUDA 版 torch 加 `nvidia-cudnn` / `cublas` / `triton` 一整套，镜像直接涨到 5 GB+，而没有 GPU 的机器上这些库纯属浪费。
+
+## 踩过的两个坑（已在 Dockerfile 里处理）
+
+**1. `import cv2` 报 `libxcb.so.1 not found`**
+
+`rapidocr-onnxruntime` 依赖的是 GUI 版 `opencv-python`，不是 headless 版，需要 `libgl1` / `libxcb1` / `libxext6` 等系统库。构建能过，但容器一跑 OCR 就崩。Dockerfile 里已装齐。
+
+**2. 翻译静默降级成原文**
+
+缺 `transformers` 时 `translator.py` 不报错，直接返回原文。所以 `transformers` 是硬依赖，不是可选项，Dockerfile 里无条件安装。
+
+## 常用操作
+
+```bash
+docker compose ps                      # 状态
+docker compose logs -f --tail=100      # 全部日志
+docker compose restart webapp          # 重启单个服务
+docker compose down                    # 停止（保留卷和数据）
+docker compose down -v                 # 连模型卷一起删（下次要重下 2.8G）
+docker compose build --no-cache webapp # 强制重建
+```
+
+产物落在宿主机的 `./outputs`，容器删了也不丢。
+
+## 只跑 webapp（OCR 用外部服务）
+
+不想跑 OCR 容器时，把 `MANGA_OCR_URL` 指向已有的 OCR 服务即可：
+
+```bash
+docker build -t manga-club-webapp .
+docker run -d --name manga-web \
+  -p 8080:8080 \
+  -e MANGA_TOKEN=你的口令 \
+  -e MANGA_OCR_URL=http://你的OCR地址:8000 \
+  -v $(pwd)/outputs:/data/outputs \
+  manga-club-webapp
+```
+
+## 配合公网访问
+
+容器起好后，用 Cloudflare Tunnel 把 8080 暴露出去（域名固定、无限流量）：
+
+```bash
+cloudflared tunnel --url http://127.0.0.1:8080
+```
+
+或者按命名隧道方式绑自己的域名，见项目根目录的隧道脚本。
+
+## 安全提醒
+
+`webapp` 本身**没有鉴权**，只靠 `MANGA_TOKEN` 做简单口令校验。直接映射到公网前务必：
+
+1. 设置足够长的 `MANGA_TOKEN`
+2. 或者只监听 `127.0.0.1`，由反向代理加认证
+
+改端口绑定：
+
+```yaml
+ports:
+  - "127.0.0.1:8080:8080"
+```

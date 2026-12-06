@@ -1,0 +1,8 @@
+rapidocr-onnxruntime
+fastapi
+uvicorn
+python-multipart
+wordninja
+argostranslate
+transformers
+torch

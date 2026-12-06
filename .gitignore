@@ -1,7 +1,10 @@
-# 敏感信息：访问口令、隧道地址（含口令）
+# 敏感信息：访问口令、隧道地址（含口令）、ngrok 凭据
 .token
 .public_url
 /tmp/token.txt
+.ngrok_token
+.ngrok_domain
+.ngrok.yml
 
 # 运行产物与缓存
 outputs/
@@ -18,3 +21,6 @@ debug/
 
 # 测试产生的临时文件
 .pytest_cache/
+
+# Docker
+.env

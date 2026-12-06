@@ -1,0 +1,23 @@
+# 构建上下文瘦身：镜像只需要运行时代码
+.git
+.gitignore
+.token
+.public_url
+.ngrok_token
+.ngrok_domain
+.ngrok.yml
+outputs/
+__pycache__/
+**/__pycache__/
+*.pyc
+debug/
+tests/
+*.log
+*.bat
+*.md
+
+# OCR 大文件与运行产物，绝不进构建上下文
+ocr/models/
+ocr/uploads/
+ocr/.vlvenv/
+ocr/.git/
