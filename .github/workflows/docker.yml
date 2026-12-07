@@ -51,7 +51,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ./src/ocr
-          file: Dockerfile
+          file: src/ocr/Dockerfile
           push: true
           tags: |
             ${{ env.OCR_IMAGE }}:latest
