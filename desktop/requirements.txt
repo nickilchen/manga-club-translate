@@ -1,2 +1,10 @@
+# WebView 桌面壳
 pywebview>=5.0
 pywin32>=306; sys_platform == "win32"
+
+# 内置后端（与 deploy/requirements-webapp.txt 保持一致）
+fastapi>=0.115
+uvicorn[standard]>=0.30
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0

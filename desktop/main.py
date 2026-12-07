@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Windows 桌面壳：用系统 WebView2 加载后端 Web 服务。
+"""Manga Club Translate 自包含桌面版。
 
-后端地址与口令从同目录 config.json 读取，也支持命令行参数：
-    manga-club.exe https://clu.nickchen.dpdns.org <token>
+exe 内置完整后端（FastAPI + 抓取 + 翻译 + WebUI），启动后在本地回环地址
+起一个 HTTP 服务，WebView 直接加载 127.0.0.1，不依赖任何远程服务器或域名。
 
-config.json 格式：
-    {"url": "https://clu.nickchen.dpdns.org", "token": "你的口令"}
+可选配置（都放在 exe 同目录，没有也能启动）：
+  manga18_config.json  翻译 API：{"api_base": "...", "api_key": "sk-...", "model": "..."}
+  desktop_config.json  高级项：{"ocr_url": "...", "port": 0}
 """
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -19,50 +22,71 @@ import webview
 
 
 def app_dir() -> Path:
-    """PyInstaller onefile 里 __file__ 指向临时目录，用 sys._MEIPASS 判定。"""
+    """PyInstaller onefile 解包后 __file__ 指向临时目录，用 sys.executable 定位 exe 同目录。"""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
 
-# 内置默认后端：Release 里只提供单文件 exe，不带 config.json。
-# 没有外部配置时直接用这个地址打开，避免用户下载后一运行就报错。
-DEFAULT_URL = "https://clu.nickchen.dpdns.org"
+def bundle_dir() -> Path:
+    """PyInstaller 把 datas 解包到 sys._MEIPASS；源码运行时就是本文件目录。"""
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 
 
-def load_config() -> tuple[str, str]:
-    url = DEFAULT_URL
-    token = ""
-
-    # 命令行：exe URL [TOKEN]
-    if len(sys.argv) >= 2 and sys.argv[1].startswith("http"):
-        url = sys.argv[1].rstrip("/")
-        if len(sys.argv) >= 3:
-            token = sys.argv[2]
-        return url, token
-
-    # 配置文件
-    cfg = app_dir() / "config.json"
-    if cfg.is_file():
+def read_json(path: Path) -> dict:
+    if path.is_file():
         try:
-            d = json.loads(cfg.read_text(encoding="utf-8"))
-            url = str(d.get("url", "")).rstrip("/")
-            token = str(d.get("token", ""))
-        except Exception as e:
-            print(f"config.json 读取失败: {e}")
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
 
-    # 环境变量
-    url = os.environ.get("MANGA_URL") or url
-    token = os.environ.get("MANGA_TOKEN") or token
-    return url, token
+
+def free_port() -> int:
+    """让系统分配一个空闲端口。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def run_server(port: int) -> None:
+    """子进程入口：配置环境变量后启动内置 FastAPI 后端。
+
+    必须放在模块顶层，Windows 的 spawn 才能 pickle 到这个函数。
+    """
+    root = app_dir()
+    cfg = read_json(root / "desktop_config.json")
+    mt = read_json(root / "manga18_config.json")
+
+    # 产物写入 exe 同目录，用户好找
+    os.environ["MANGA_OUT"] = str(root / "outputs")
+    # 口令留空：本地回环只有本机能访问，不需要鉴权
+    os.environ["MANGA_TOKEN"] = ""
+    # OCR 走在线服务；用户可在 desktop_config.json 覆盖
+    ocr = str(cfg.get("ocr_url", "")).strip()
+    if ocr:
+        os.environ["MANGA_OCR_URL"] = ocr
+
+    # 翻译 API 配置写进环境变量，manga18_translate 会读取
+    if mt.get("api_base"):
+        os.environ["MANGA18_API_BASE"] = str(mt["api_base"])
+    if mt.get("api_key"):
+        os.environ["MANGA18_API_KEY"] = str(mt["api_key"])
+    if mt.get("model"):
+        os.environ["MANGA18_MODEL"] = str(mt["model"])
+
+    # 让 webapp 从 bundle 目录找 webui.html 等文件
+    sys.path.insert(0, str(bundle_dir()))
+    os.chdir(str(root))
+
+    import uvicorn
+    import webapp
+
+    uvicorn.run(webapp.app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def show_error(message: str) -> None:
-    """无控制台的 --windowed 模式下不能用 input()/print() 与用户交互。
-
-    优先弹系统 MessageBox；失败则退化为一个显示错误信息的 WebView 窗口。
-    绝不调用 input()，否则 sys.stdin 为 None 会抛 RuntimeError。
-    """
+    """无控制台的 --windowed 模式不能用 input()/print() 与用户交互。"""
     try:
         import ctypes
 
@@ -70,54 +94,54 @@ def show_error(message: str) -> None:
         return
     except Exception:
         pass
-
     html = (
         "<!doctype html><meta charset='utf-8'>"
         "<body style='font-family:sans-serif;padding:32px;background:#fff;color:#222'>"
-        "<h2>配置缺失</h2><pre style='white-space:pre-wrap'></pre>"
-        "</body>"
+        "<h2>启动失败</h2><pre style='white-space:pre-wrap'></pre></body>"
     ).replace("</pre>", message.replace("<", "&lt;") + "</pre>")
     webview.create_window("Manga Club Translate", html=html, width=640, height=360)
     webview.start()
 
 
-def main() -> None:
-    url, token = load_config()
-    if not url:
-        show_error(
-            "未找到后端地址。\n\n"
-            "请在 exe 同目录创建 config.json：\n"
-            '  {"url": "https://clu.nickchen.dpdns.org", "token": "你的口令"}\n\n'
-            "或用命令行启动：\n"
-            "  manga-club.exe https://clu.nickchen.dpdns.org <token>"
-        )
-        return
+def _excepthook(exc_type, exc, tb) -> None:
+    """无控制台模式下把未捕获异常写进 exe 同目录日志，不弹 traceback 框。"""
+    import traceback
 
-    target = f"{url}/?t={token}" if token else f"{url}/"
+    try:
+        (app_dir() / "error.log").write_text(
+            "".join(traceback.format_exception(exc_type, exc, tb)), encoding="utf-8"
+        )
+    except Exception:
+        pass
+    show_error(f"程序运行出错，详情见 exe 同目录的 error.log：\n{exc}")
+
+
+def main() -> None:
+    cfg = read_json(app_dir() / "desktop_config.json")
+    port = int(cfg.get("port") or 0) or free_port()
+    url = f"http://127.0.0.1:{port}/"
+
+    # Windows 必须用 spawn；冻结环境需要指向自身 exe 避免递归启动
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        multiprocessing.freeze_support()
+    ctx = multiprocessing.get_context("spawn")
+    server = ctx.Process(target=run_server, args=(port,), daemon=True)
+    server.start()
+
     webview.create_window(
         "Manga Club Translate",
-        target,
+        url,
         width=1280,
         height=860,
         min_size=(900, 600),
         background_color="#FFFFFF",
     )
-    webview.start()
-
-
-def _excepthook(exc_type, exc, tb):
-    """无控制台模式下把未捕获异常写进 exe 同目录的日志，不弹框。"""
-    import traceback
-
-    log = app_dir() / "error.log"
     try:
-        log.write_text(
-            "".join(traceback.format_exception(exc_type, exc, tb)),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
-    show_error(f"程序运行出错，详情见 error.log：\n{exc}")
+        webview.start()
+    finally:
+        if server.is_alive():
+            server.terminate()
+        server.join(timeout=5)
 
 
 if __name__ == "__main__":
