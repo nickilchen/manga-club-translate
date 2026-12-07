@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
 # webapp 镜像：轻量控制台（8080），OCR 走独立服务
+# 从仓库根目录构建：docker build -f deploy/Dockerfile .
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -9,11 +10,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY requirements-webapp.txt ./
+COPY deploy/requirements-webapp.txt ./
 RUN pip install --no-cache-dir -r requirements-webapp.txt
 
-# 只拷运行时必需的文件，源码里的调试脚本/文档不进镜像
-COPY webapp.py webui.html manga_pipeline.py manga18_dl.py manga18_translate.py ./
+# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）
+COPY src/webapp.py src/webui.html src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py ./
 
 ENV MANGA_OUT=/data/outputs \
     MANGA_OCR_URL=http://ocr:8000 \

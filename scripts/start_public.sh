@@ -6,7 +6,7 @@
 #
 # 前提：本机装了 cloudflared（https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/）
 set -uo pipefail
-cd "$(dirname "$0")" || exit 1
+cd "$(dirname "$0")/.." || exit 1
 
 PORT="${PORT:-8080}"
 TOKF=".token"
@@ -33,7 +33,7 @@ fi
 
 # ---- 服务：端口没起才起，已起就复用（不打断正在跑的任务） ----
 start_web() {
-  setsid nohup env MANGA_TOKEN="$TOKEN" python3 webapp.py --host 127.0.0.1 --port "$PORT" \
+  setsid nohup env MANGA_TOKEN="$TOKEN" python3 src/webapp.py --host 127.0.0.1 --port "$PORT" \
     > /tmp/webapp.log 2>&1 &
   sleep 5
   curl -sS -m 5 -o /dev/null "http://127.0.0.1:$PORT/" || { echo "启动失败，看 /tmp/webapp.log"; exit 1; }
@@ -48,7 +48,7 @@ if curl -sS -m 3 -o /dev/null "http://127.0.0.1:$PORT/"; then
     [ "$bare" = "200" ] && echo "  ⚠ 它当前没开鉴权，公网暴露前建议用本脚本重启一次"
   else
     echo "• 端口被占但口令对不上，用新口令重启控制台"
-    for pid in $(pgrep -f "python3 webapp\.py --host"); do kill "$pid" 2>/dev/null; done
+    for pid in $(pgrep -f "python3 src/webapp\.py --host"); do kill "$pid" 2>/dev/null; done
     sleep 2
     start_web
   fi

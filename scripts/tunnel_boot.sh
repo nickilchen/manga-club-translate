@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 由 supervisor 拉起：建隧道并把公网链接写入 .public_url
-PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOKEN=$(cat "$PROJ/.token" 2>/dev/null || echo "")
 pkill -x cloudflared 2>/dev/null || true
 sleep 1

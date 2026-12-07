@@ -1,10 +1,11 @@
 name: manga-club-translate
 
+# 从仓库根目录运行：docker compose -f deploy/docker-compose.yml up -d --build
 services:
   # ---------- OCR 服务（内部 8000，不对外暴露） ----------
   ocr:
     build:
-      context: ./ocr
+      context: ../src/ocr
     image: manga-club-ocr:latest
     container_name: manga-ocr
     environment:
@@ -25,7 +26,8 @@ services:
   # ---------- Web 控制台（对外 8080） ----------
   webapp:
     build:
-      context: .
+      context: ..
+      dockerfile: deploy/Dockerfile
     image: manga-club-webapp:latest
     container_name: manga-webapp
     ports:
@@ -36,7 +38,7 @@ services:
       MANGA_OCR_URL: "http://ocr:8000"
       MANGA_OUT: "/data/outputs"
     volumes:
-      - ./outputs:/data/outputs
+      - ../outputs:/data/outputs
     depends_on:
       ocr:
         condition: service_started

@@ -13,4 +13,4 @@ echo "OCR 服务 : $MANGA_OCR_URL"
 echo "访问地址 : http://$HOST:$PORT"
 echo
 
-exec python3 webapp.py --host "$HOST" --port "$PORT"
+cd "$(dirname "$0")/.." && exec python3 src/webapp.py --host "$HOST" --port "$PORT"
