@@ -5,6 +5,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
+# softprops/action-gh-release 上传安装包到 Release 需要写权限
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
