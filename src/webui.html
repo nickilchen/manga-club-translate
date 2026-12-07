@@ -287,9 +287,9 @@
         <div class="field">
           <label>识别 / 翻译引擎</label>
           <select id="optEngine" onchange="onEngineChange()">
-            <option value="local" selected>本地服务（manga-ocr，免费）</option>
+            <option value="ocr" selected>内置 RapidOCR（零成本，推荐）</option>
+            <option value="local">外部服务（manga-ocr）</option>
             <option value="umi">Umi-OCR（本机）</option>
-            <option value="ocr">本地 RapidOCR（零成本）</option>
             <option value="paddle">PaddleOCR（在线）</option>
             <option value="ppocr">PP-OCR（在线）</option>
             <option value="vision">视觉大模型（按图计费）</option>
@@ -426,8 +426,10 @@ async function checkHealth(manual) {
   try {
     const r = await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
     const d = await r.json();
-    setLight('ltOcr', d.ocr.ok, d.ocr.ok ? 'OCR 服务在线' : 'OCR 服务未启动');
-    $('ltOcr').title = d.ocr.url + ' · ' + (d.ocr.detail || '');
+    setLight('ltOcr', d.ocr.ok,
+      d.ocr.ok ? (d.ocr.engine === 'local' ? 'OCR 服务在线' : '内置 OCR 就绪')
+               : (d.ocr.engine === 'local' ? 'OCR 服务未启动' : 'OCR 未就绪'));
+    $('ltOcr').title = (d.ocr.engine === 'local' ? d.ocr.url : '本机内置引擎') + ' · ' + (d.ocr.detail || '');
     setLight('ltSite', d.site.ok, d.site.ok ? '站点可达' : '站点被拦');
     $('ltSite').title = d.site.base + ' · ' + (d.site.detail || '');
     // 只有本地/内网地址才算「演示镜像站」；manga18fx 等真实源即使不是官方域名也正常显示
@@ -459,7 +461,7 @@ async function checkHealth(manual) {
     $('ltFont').title = d.font || '';
     $('outPath').textContent = '产物：' + (d.out_dir || 'outputs');
     $('outPath').title = '服务端产物目录（相对程序目录）';
-    if (manual) toast(d.ocr.ok ? '本地 OCR 服务正常' : '本地 OCR 服务连不上：' + d.ocr.detail, 3000);
+    if (manual) toast(d.ocr.ok ? 'OCR 正常' : 'OCR 未就绪：' + d.ocr.detail, 3000);
   } catch (e) {
     setLight('ltOcr', null, '检测失败');
   }

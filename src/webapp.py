@@ -50,6 +50,8 @@ import manga_pipeline as pipe
 HERE = Path(__file__).resolve().parent
 OUT_DIR = Path(os.environ.get("MANGA_OUT") or (HERE / "outputs")).resolve()
 OCR_URL = (os.environ.get("MANGA_OCR_URL") or "http://127.0.0.1:8000").rstrip("/")
+# 默认用内置 RapidOCR（自包含，不依赖任何外部服务）。可用环境变量切回 local。
+DEFAULT_ENGINE = (os.environ.get("MANGA_OCR_ENGINE") or "ocr").strip().lower()
 
 # 站点地址可换：自建镜像 / 内网反代 / 本地联调都用它（默认就是官方站）
 if os.environ.get("MANGA_BASE"):
@@ -224,7 +226,7 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
     o = job.opts
     return pipe.PipelineOptions(
         out_dir=OUT_DIR,
-        engine=o.get("engine") or "local",
+        engine=o.get("engine") or DEFAULT_ENGINE,
         mode=o.get("mode") or "overlay",
         local_url=o.get("local_url") or OCR_URL,
         local_hq=bool(o.get("local_hq")),
@@ -303,16 +305,40 @@ _SITE_CACHE: Dict[str, Any] = {"at": 0.0, "data": {}}
 @app.get("/api/health")
 def api_health(cookie: str = Query("", description="可选，cf_clearance 之类"),
                proxy: str = Query("", description="可选，HTTP 代理")):
-    ocr: Dict[str, Any] = {"url": OCR_URL, "ok": False, "detail": ""}
-    try:
-        r = requests.get(OCR_URL + "/health", timeout=4)
-        if r.ok:
-            j = r.json()
-            ocr.update(ok=True, detail=j.get("rec_model") or "在线")
-        else:
-            ocr["detail"] = f"HTTP {r.status_code}"
-    except Exception as e:  # noqa: BLE001
-        ocr["detail"] = f"{type(e).__name__}: {e}"
+    ocr: Dict[str, Any] = {"url": OCR_URL, "ok": False, "detail": "",
+                            "engine": DEFAULT_ENGINE}
+    if DEFAULT_ENGINE == "local":
+        # 用户显式要用外部 manga-ocr 服务：照旧探活
+        try:
+            r = requests.get(OCR_URL + "/health", timeout=4)
+            if r.ok:
+                j = r.json()
+                ocr.update(ok=True, detail=j.get("rec_model") or "在线")
+            else:
+                ocr["detail"] = f"HTTP {r.status_code}"
+        except Exception as e:  # noqa: BLE001
+            ocr["detail"] = f"{type(e).__name__}: {e}"
+    else:
+        # 默认走内置 RapidOCR：不连任何服务，只看引擎与模型在不在本机
+        try:
+            import manga18_ocr as mo
+            if not mo.have_engine():
+                ocr["detail"] = "内置 OCR 引擎未装（rapidocr-onnxruntime）"
+            elif not mo.have_pillow():
+                ocr["detail"] = "缺 Pillow（图片处理）"
+            else:
+                missing = []
+                for key in ("korean", "japan"):
+                    p = mo.MODEL_DIR / Path(mo.REC_MODELS[key][0]).name
+                    if not p.is_file():
+                        missing.append(key)
+                ocr.update(ok=True,
+                           detail=("内置 RapidOCR 就绪 · 模型 " + mo.MODEL_DIR.name +
+                                   (" · 待下载：" + "/".join(missing) if missing else " · 全语种就绪")))
+                ocr["model_dir"] = str(mo.MODEL_DIR)
+                ocr["missing"] = missing
+        except Exception as e:  # noqa: BLE001
+            ocr["detail"] = f"内置 OCR 检测失败：{type(e).__name__}: {e}"
 
     site: Dict[str, Any] = {"base": core.BASE, "ok": False, "detail": ""}
     now = time.time()
@@ -511,7 +537,7 @@ def api_img(rel: str):
     return FileResponse(p)
 
 
-# 封面代理：浏览器在公网（trycloudflare）上无法直连 manga18fx.com 这类境外站，
+# 封面代理：浏览器无法直连 manga18fx.com 这类站点时，
 # 由服务端取图再回传。带内存缓存，避免每次翻页都打站点。
 _COVER_CACHE: Dict[str, tuple] = {}
 

@@ -62,9 +62,16 @@ def run_server(port: int) -> None:
     os.environ["MANGA_OUT"] = str(root / "outputs")
     # 口令留空：本地回环只有本机能访问，不需要鉴权
     os.environ["MANGA_TOKEN"] = ""
-    # OCR 走在线服务；用户可在 desktop_config.json 覆盖
+    # OCR 默认用内置 RapidOCR（自包含、不连任何服务）。
+    # 模型下载到 exe 同目录的 models/（可写、跨版本持久）；国内镜像多源回退。
+    os.environ["MANGA_OCR_MODELS"] = str(root / "models")
     ocr = str(cfg.get("ocr_url", "")).strip()
     if ocr:
+        # 用户显式配了外部 manga-ocr 服务并指定 engine=local 时才走它
+        os.environ["MANGA_OCR_URL"] = ocr
+    engine = str(cfg.get("engine") or "ocr").strip().lower()
+    os.environ["MANGA_OCR_ENGINE"] = engine
+    if engine == "local" and ocr:
         os.environ["MANGA_OCR_URL"] = ocr
 
     # 翻译 API 配置写进环境变量，manga18_translate 会读取

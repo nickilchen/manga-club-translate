@@ -4,7 +4,7 @@
 
 ## 使用
 
-直接双击 `MangaClub.exe`。首次运行会在 exe 同目录创建 `outputs/`（存放下载和汉化产物）。
+直接双击 `MangaClub.exe`。首次运行会在 exe 同目录创建 `outputs/`（存放下载和汉化产物）。界面右上角「OCR」灯变绿即表示内置识别引擎就绪；首次汉化外语漫画时会自动下载对应识别模型（国内镜像，仅此一次）。
 
 ### 配置翻译 API（汉化功能需要）
 
@@ -20,19 +20,29 @@
 
 也支持智谱、Gemini 等任何 OpenAI 兼容服务；不填则使用程序内置默认地址（仍需有效 key）。不配这个文件也能打开程序、搜索和浏览，仅汉化时会提示缺 key。
 
-### 高级配置（可选）
+### OCR（默认内置，开箱即用）
 
-exe 同目录的 `desktop_config.json`：
+exe **内置 RapidOCR 引擎**，识别在本机完成，不依赖任何 OCR 服务，也不用配。
+
+- 中英识别模型随 exe 打包，开箱即用；韩文/日文识别模型**首次使用时自动下载**，存放在 exe 同目录的 `models/`。
+- 下载走国内镜像（ModelScope 为主、hf-mirror 备用），带 SHA256 校验，失败自动换源重试。
+- 模型只需下载一次，之后离线可用；升级/重装 exe 不会丢（模型放在 exe 外面）。
+
+如果你想改用外部的 manga-ocr 服务（例如已自行部署），在 `desktop_config.json` 里配置：
 
 ```json
 {
   "port": 0,
-  "ocr_url": "https://你的OCR服务地址"
+  "engine": "local",
+  "ocr_url": "http://127.0.0.1:8000"
 }
 ```
 
 - `port`：本地服务端口，`0` 表示自动分配空闲端口（推荐）
-- `ocr_url`：OCR 在线服务地址，一般不用改
+- `engine`：`ocr`（默认，内置）或 `local`（外部 manga-ocr 服务）
+- `ocr_url`：仅 `engine=local` 时生效，外部服务地址
+
+> 注意：`engine=ocr` 模式下识别本地做、翻译调用在线接口（免费接口首选腾讯，国内可达）；如需完全离线翻译需自行部署 manga-ocr 服务并切到 `engine=local`。
 
 ## 本地打包（需 Windows 机器）
 

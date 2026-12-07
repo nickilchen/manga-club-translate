@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sys
 import threading
@@ -33,8 +34,23 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
+
+def _resolve_model_dir() -> Path:
+    """模型目录：源码运行时放项目里，打包后放 exe 同目录。
+
+    打包后 __file__ 指向临时解包目录，重启就没了，模型必须落在 exe 旁边
+    才能持久化（跨版本升级、重复下载都免疫）。可用 MANGA_OCR_MODELS 覆盖。
+    """
+    env = os.environ.get("MANGA_OCR_MODELS", "").strip()
+    if env:
+        return Path(env).expanduser()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "models"
+    return PROJECT_ROOT / "models"
+
+
 # 识别模型放这里，跨版本升级 pip 包也不会丢
-MODEL_DIR = PROJECT_ROOT / "models"
+MODEL_DIR = _resolve_model_dir()
 
 # 可下载的识别模型（多语言）。URL 与 sha256 摘自 RapidOCR 官方 default_models.yaml，
 # 下载后校验，免得网络中间件塞个半截文件进来还以为装好了。
@@ -230,8 +246,35 @@ class OcrOptions:
         return key                     # 调用方直接给了文件路径
 
 
+def _model_url_candidates(url: str) -> List[str]:
+    """把主链接换成多源候选，全部是国内可直连的镜像。
+
+    主源 www.modelscope.cn（国内最快最稳），备源裸域名 modelscope.cn，
+    再叠加可选的 MANGA_OCR_MIRROR（用户自定义镜像前缀）。各源字节一致、sha256
+    相同，哪个通用哪个；下坏的会被校验挡掉并自动换下一个源。
+    """
+    candidates = [url]
+    # www.modelscope.cn -> modelscope.cn（同一服务的两个域名，互为备份）
+    if "://www.modelscope.cn/" in url:
+        candidates.append(url.replace("://www.modelscope.cn/", "://modelscope.cn/", 1))
+    # 用户自定义镜像：MANGA_OCR_MIRROR 可指向任意可直连的 HuggingFace 镜像，
+    # 形如 https://hf-mirror.com/RapidAI/RapidOCR/resolve/<rev>/<path>
+    custom = os.environ.get("MANGA_OCR_MIRROR", "").strip().rstrip("/")
+    m = re.match(r"https?://[^/]+/models/(.+?)/resolve/(.+)$", url)
+    if custom and m:
+        candidates.append("%s/%s/resolve/%s" % (custom, m.group(1), m.group(2)))
+    # 去重保序
+    seen: set = set()
+    out: List[str] = []
+    for u in candidates:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
 def ensure_rec_model(lang: str) -> Path:
-    """拿到多语言识别模型，没有就下（带 sha256 校验，下坏了重下）。"""
+    """拿到多语言识别模型，没有就下（多源回退 + sha256 校验，下坏了重下）。"""
     info = REC_MODELS.get(lang)
     if not info:
         raise OcrError(f"不认识的语言模型：{lang}（可选：{'、'.join(REC_MODELS)}）")
@@ -244,25 +287,27 @@ def ensure_rec_model(lang: str) -> Path:
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + ".part")
     errors: List[str] = []
-    for attempt in range(1, 4):
-        try:
-            with urllib.request.urlopen(url, timeout=120) as resp, open(tmp, "wb") as fh:
-                while True:
-                    chunk = resp.read(1 << 16)
-                    if not chunk:
-                        break
-                    fh.write(chunk)
-            got = hashlib.sha256(tmp.read_bytes()).hexdigest()
-            if got != sha:
-                errors.append(f"第 {attempt} 次：校验不符（拿到 {got[:12]}…）")
-                continue
-            tmp.replace(dst)
-            return dst
-        except (urllib.error.URLError, OSError, TimeoutError) as e:  # noqa: PERF203
-            errors.append(f"第 {attempt} 次：{type(e).__name__}: {e}")
+    urls = _model_url_candidates(url)
+    for source_url in urls:
+        for attempt in range(1, 3):  # 每个源最多 2 次
+            try:
+                with urllib.request.urlopen(source_url, timeout=120) as resp, open(tmp, "wb") as fh:
+                    while True:
+                        chunk = resp.read(1 << 16)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                got = hashlib.sha256(tmp.read_bytes()).hexdigest()
+                if got != sha:
+                    errors.append(f"{source_url.split('/')[2]} 第 {attempt} 次：校验不符（拿到 {got[:12]}…）")
+                    continue
+                tmp.replace(dst)
+                return dst
+            except (urllib.error.URLError, OSError, TimeoutError) as e:  # noqa: PERF203
+                errors.append(f"{source_url.split('/')[2]} 第 {attempt} 次：{type(e).__name__}: {e}")
     tmp.unlink(missing_ok=True)
     raise OcrError(
-        f"下载 {lang} 识别模型失败：\n  " + "\n  ".join(errors) +
+        f"下载 {lang} 识别模型失败（已依次尝试国内镜像）：\n  " + "\n  ".join(errors) +
         f"\n可以手动下载后放到 {MODEL_DIR}：\n  {url}")
 
 

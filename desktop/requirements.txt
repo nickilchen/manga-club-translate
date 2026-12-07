@@ -8,3 +8,8 @@ uvicorn[standard]>=0.30
 requests>=2.31
 beautifulsoup4>=4.12
 lxml>=5.0
+
+# 内置本地 OCR（识别在本机做，模型走 ModelScope / hf-mirror 国内源自动下载）
+rapidocr-onnxruntime>=1.2.3
+pillow>=10.0
+numpy<2.0
