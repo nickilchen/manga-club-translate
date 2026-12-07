@@ -30,3 +30,14 @@ android {
 dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
 }
+
+// Kotlin 1.8 起 stdlib-jdk7/jdk8 已合并进 kotlin-stdlib。
+// appcompat 的传递依赖里同时存在 1.8.22 的 stdlib 和 1.6.21 的 jdk7/jdk8，
+// 两者包含同名类 -> checkReleaseDuplicateClasses 失败。统一强制到 1.8.22。
+configurations.all {
+    resolutionStrategy {
+        force 'org.jetbrains.kotlin:kotlin-stdlib:1.8.22'
+        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22'
+        force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22'
+    }
+}
