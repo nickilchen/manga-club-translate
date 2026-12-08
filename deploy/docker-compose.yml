@@ -37,6 +37,14 @@ services:
       MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
       MANGA_OCR_URL: "http://ocr:8000"
       MANGA_OUT: "/data/outputs"
+      MANGA_OCR_ENGINE: "${MANGA_OCR_ENGINE:-local}"
+      MANGA_DEVICE: "${MANGA_DEVICE:-auto}"
+      # 大模型（engine=llm 时生效）。不填就只用离线翻译，不影响启动。
+      MANGA_LLM_PROVIDER: "${MANGA_LLM_PROVIDER:-}"
+      MANGA_LLM_BASE: "${MANGA_LLM_BASE:-}"
+      MANGA_LLM_KEY: "${MANGA_LLM_KEY:-}"
+      MANGA_LLM_MODEL: "${MANGA_LLM_MODEL:-}"
+      MANGA_LLM_GLOSSARY: "${MANGA_LLM_GLOSSARY:-}"
     volumes:
       - ../outputs:/data/outputs
     depends_on:

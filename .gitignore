@@ -21,6 +21,7 @@ debug/
 
 # 测试产生的临时文件
 .pytest_cache/
+_t_*/
 
 # Docker
 .env

@@ -940,7 +940,10 @@ def test_nhentai_errors() -> bool:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    # cleanup=False：本机有删除数量护栏，这层一次能删几十个文件，够触发
+    # cleanup=False：本机有删除数量护栏，这层一次能删几十个文件，够触发。
+    # 但跑完必须自己收走，否则每跑一次就在仓库根目录留一个 _t_nhentai_*。
+    import shutil
+
     base = ROOT / f"_t_nhentai_{time.strftime('%H%M%S')}"
     try:
         return mod.run_all(base=base, cleanup=False) == 0
@@ -949,6 +952,8 @@ def test_nhentai_errors() -> bool:
         import traceback
         traceback.print_exc()
         return False
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
 
 
 def test_unified_gui_layout() -> bool:

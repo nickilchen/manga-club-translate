@@ -1,6 +1,10 @@
 # Manga Club Translate
 
-漫画抓取 + OCR + 在线翻译 + 一键汉化，支持 **Docker Web / Windows exe / Android APK** 三种形态。
+漫画抓取 + OCR + 翻译 + 一键汉化 + **在线阅读**，支持 **Docker Web / Windows exe / Android APK** 三种形态。
+
+- **翻译**：本地 NLLB（完整离线）/ **大模型（DeepSeek、Qwen、Ollama、vLLM…）** / 视觉大模型看图直翻
+- **加速**：OCR 与离线翻译自动走 **CUDA**；本机大模型配合 vLLM/Ollama
+- **阅读**：浏览器书架 + 条漫/单页/双页阅读器，原文↔译文切换、进度同步、站点直读
 
 数据源：`manga18fx.com`。
 
@@ -13,9 +17,13 @@
 ├── src/                      # 核心源码（模块间同目录 import，勿拆分）
 │   ├── webapp.py             # FastAPI Web 服务（8080）
 │   ├── webui.html            # 网页控制台
+│   ├── reader.html           # 在线阅读器（书架 + 阅读）
 │   ├── manga_pipeline.py     # 汉化流水线
 │   ├── manga18_dl.py         # 站点抓取核心
-│   ├── manga18_translate.py  # 翻译引擎
+│   ├── manga18_translate.py  # 翻译引擎（vision / llm / ocr / localmt …）
+│   ├── manga_llm.py          # 大模型客户端 + 整页批量翻译
+│   ├── manga_gpu.py          # GPU 探测（CUDA / MPS / onnxruntime EP）
+│   ├── manga_reader.py       # 书架、章节、进度、图片代理
 │   ├── *.py                  # GUI / 备用 OCR 引擎 / nhentai 支持
 │   └── ocr/                  # OCR 服务（8000，独立部署）
 │       ├── app.py            # OCR HTTP 接口
@@ -25,17 +33,16 @@
 │       └── Dockerfile        # OCR 镜像
 │
 ├── deploy/                   # Docker 部署
-│   ├── Dockerfile            # webapp 镜像
+│   ├── Dockerfile            # webapp 镜像（CPU）
+│   ├── Dockerfile.gpu        # webapp 镜像（CUDA）
 │   ├── docker-compose.yml          # 本地构建双服务
+│   ├── docker-compose.gpu.yml      # GPU + 可选 Ollama
 │   ├── docker-compose.hub.yml      # 直接拉 Hub 镜像
 │   └── requirements-webapp.txt
 │
 ├── desktop/                  # Windows exe（PyInstaller + WebView 壳）
 ├── mobile/                   # Android APK（WebView 壳）
 ├── scripts/                  # 运维脚本
-│   ├── restart_public.sh     # 一键恢复 + Cloudflare 临时隧道
-│   ├── windows/              # Windows 启动脚本
-│   └── dev-debug/            # 开发期一次性调试脚本
 ├── tests/                    # 测试
 ├── docs/                     # 详细文档
 └── outputs/                  # 产物（gitignore）
@@ -54,19 +61,56 @@ docker compose -f deploy/docker-compose.yml up -d --build
 
 访问 `http://localhost:8080`。详情见 [docs/DOCKER.md](docs/DOCKER.md)。
 
+有 NVIDIA 显卡时用 GPU 版（OCR/翻译提速 5~10 倍）：
+
+```bash
+docker compose -f deploy/docker-compose.gpu.yml up -d --build
+```
+
 预构建镜像：`nickill/manga-club-webapp`、`nickill/manga-club-ocr`。
 
 ### 2. Windows exe（桌面壳）
 
 exe 是一个 WebView 桌面窗口，连接后端的 Web 服务。因为核心依赖（OCR / torch）体积大且不适合塞进 exe，桌面端走「瘦客户端 + 服务端」模式。
 
-见 [desktop/README.md](desktop/README.md) 和 [docs/BUILD_EXE.md](docs/BUILD_EXE.md)。
+见 [desktop/README.md](desktop/README.md)。
 
 ### 3. Android APK（WebView 壳）
 
-APK 是 Android WebView 壳，加载同一个 Web 服务地址。Python 后端（含 torch）无法在 Android 上原生运行，因此移动端同样走服务端模式。
+APK 是 Android WebView 壳，加载同一个 Web 服务地址，默认直接进阅读器。
 
-见 [mobile/README.md](mobile/README.md) 和 [docs/BUILD_APK.md](docs/BUILD_APK.md)。
+见 [mobile/README.md](mobile/README.md) 和 [docs/BUILD_APK.md](docs/BUILD_APK.md)；
+方案与原生路线见 [docs/ANDROID.md](docs/ANDROID.md)。
+
+---
+
+## 翻译引擎
+
+| 引擎 | 识别 | 翻译 | 联网 | 适用 |
+|---|---|---|---|---|
+| `localmt` | RapidOCR | NLLB-600M | 否 | 完全离线、零成本（默认） |
+| `llm` | RapidOCR | **大模型** | 云端要 / 本机不要 | 质量优先，日常推荐 |
+| `vision` | 大模型 | 同一个模型 | 是 | OCR 认不出的艺术字兜底 |
+| `ocr` | RapidOCR | 免费接口链 | 是 | 没 Key 又不想下模型 |
+| `local` / `umi` / `paddle` / `ppocr` | 外部服务 | 各自配套 | 视配置 | 已有服务或特定引擎 |
+
+大模型支持 OpenAI / DeepSeek / 通义 / 智谱 / Kimi / 硅基流动 / OpenRouter / Gemini，
+以及本机 Ollama / vLLM / LM Studio —— 都是 OpenAI 兼容接口，换 base 即可。
+
+配置与调优见 [docs/LLM_GPU.md](docs/LLM_GPU.md)。
+
+---
+
+## 在线阅读
+
+控制台右上角「看书 →」进入 `/reader`：
+
+- 书架自动扫描 `outputs/`，显示话数/页数/已汉化话数/读到哪
+- 条漫连续滚动、单页、双页三种模式；原文↔译文一键切
+- 键盘 / 触摸手势 / 缩放 / 全屏；进度自动保存，三端共享
+- 「在线直读」粘章节地址即可看站点原图，不下载（图片经服务端代理绕防盗链）
+
+详见 [docs/READER.md](docs/READER.md)。
 
 ---
 
@@ -83,16 +127,19 @@ APK 是 Android WebView 壳，加载同一个 Web 服务地址。Python 后端�
         │ Android APK  │  ← WebView 壳
         └──────┬───────┘
                │ HTTP
+        ┌──────▼───────┐        ┌──────────────────┐
+        │  webapp:8080 │───────▶│ 大模型 API / 本机  │
+        │ 控制台 + 阅读 │        │ DeepSeek·vLLM·Ollama│
+        └──────┬───────┘        └──────────────────┘
+               │
         ┌──────▼───────┐
-        │  webapp:8080 │  FastAPI 控制台
-        └──────┬───────┘
-               │ HTTP
-        ┌──────▼───────┐
-        │   ocr:8000   │  OCR + 翻译
+        │  OCR + NLLB  │  RapidOCR / NLLB（CUDA 可选）
         └──────────────┘
 ```
 
-**为什么 exe / apk 都是壳？** 核心功能依赖 `rapidocr-onnxruntime` + `torch` + `transformers`，模型 2.8GB。塞进桌面/移动安装包会导致体积爆炸且跨平台兼容极差。服务端部署一次，三端共用，才是可控的方案。
+**为什么 exe / apk 都是壳？** 核心功能依赖 `rapidocr-onnxruntime` + `onnxruntime` + 模型（约 1GB）。
+服务端部署一次（有 GPU 更好），三端共用，才是可控的方案。手机只做「看」，
+把算力留在有显卡的那台机器上。
 
 ---
 
@@ -101,18 +148,37 @@ APK 是 Android WebView 壳，加载同一个 Web 服务地址。Python 后端�
 ```bash
 # 后端
 cd src && python3 webapp.py --host 127.0.0.1 --port 8080
-cd src/ocr && python3 app.py           # 另一个终端
+cd src/ocr && python3 app.py           # 另一个终端（可选，webapp 内置 OCR）
+
+# 自检（不联网）
+python3 src/manga_llm.py
+python3 src/manga_gpu.py
+python3 src/manga_reader.py
 
 # 测试
-cd tests && python3 -m pytest
+cd tests && PYTHONPATH=../src python3 -m pytest
 ```
 
 ---
 
 ## 安全
 
-`webapp` 无内建鉴权，靠 `MANGA_TOKEN` 口令。公网部署务必设置口令，或只监听 `127.0.0.1` 由反代加认证。
+`webapp` 无内建账号体系，靠 `MANGA_TOKEN` 口令。公网部署务必设置口令，或只监听
+`127.0.0.1` 由反代加认证。阅读器的图片代理已做 SSRF 防护（只放行公网图片、
+拒绝内网/元数据地址），但仍不建议无口令裸奔。
 
 ---
 
-历史文档（原 832 行 README 及各修复记录）在 [docs/LEGACY_README.md](docs/LEGACY_README.md)。
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/LLM_GPU.md](docs/LLM_GPU.md) | 大模型服务商、术语表、GPU 安装与调优、排障 |
+| [docs/READER.md](docs/READER.md) | 阅读器功能、接口、进度、代理安全 |
+| [docs/ANDROID.md](docs/ANDROID.md) | 安卓三条路线对比、原生 Compose 方案、接口契约 |
+| [docs/BUILD_APK.md](docs/BUILD_APK.md) | 打包与签名 |
+| [docs/DOCKER.md](docs/DOCKER.md) | Docker 部署 |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | 服务器部署与隧道 |
+| [docs/PIPELINE_README.md](docs/PIPELINE_README.md) | 流水线细节 |
+| [docs/LEGACY_README.md](docs/LEGACY_README.md) | 历史文档（原 832 行 README 及修复记录） |
+

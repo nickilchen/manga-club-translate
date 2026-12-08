@@ -1,11 +1,12 @@
 # Docker 部署
 
-两种镜像，`docker-compose.yml` 一把起。
+两套编排：CPU 版（`docker-compose.yml`）和 GPU 版（`docker-compose.gpu.yml`）。
 
 | 服务 | 镜像 | 端口 | 作用 |
 |---|---|---|---|
-| `webapp` | `manga-club-webapp` | 8080 | 网页控制台，对外唯一入口 |
-| `ocr` | `manga-club-ocr` | 8000 | OCR + 离线翻译，仅容器网络内可达 |
+| `webapp` | `manga-club-webapp` | 8080 | 网页控制台 + 在线阅读器，对外唯一入口 |
+| `ocr` | `manga-club-ocr` | 8000 | OCR + 离线翻译，仅容器网络内可达（CPU 编排使用） |
+| `ollama` | `ollama/ollama` | 11434 | 本机大模型（GPU 编排，可选） |
 
 ## 快速开始
 
@@ -90,6 +91,29 @@ docker compose build --no-cache webapp # 强制重建
 
 产物落在宿主机的 `./outputs`，容器删了也不丢。
 
+## GPU 版（OCR / 翻译提速）
+
+有 NVIDIA 显卡时用 GPU 编排，OCR 与 NLLB 都跑 CUDA：
+
+```bash
+# 前置：宿主机装 nvidia-container-toolkit，nvidia-smi 能出卡
+docker compose -f deploy/docker-compose.gpu.yml up -d --build
+
+# 连本机大模型一起起（可选）
+docker compose -f deploy/docker-compose.gpu.yml --profile llm up -d
+docker exec -it manga-ollama ollama pull qwen2.5:7b
+```
+
+验证卡有没有被用上：
+
+```bash
+docker exec manga-webapp python -c "import manga_gpu;print(manga_gpu.describe())"
+```
+
+GPU 镜像基于 `pytorch/pytorch:cuda12.1-cudnn9-runtime`，体积约 3GB，但省掉
+「onnxruntime-gpu 与 CUDA/cuDNN 版本对不上」的绝大多数坑。详见
+[LLM_GPU.md](LLM_GPU.md)。
+
 ## 只跑 webapp（OCR 用外部服务）
 
 不想跑 OCR 容器时，把 `MANGA_OCR_URL` 指向已有的 OCR 服务即可：
@@ -100,9 +124,13 @@ docker run -d --name manga-web \
   -p 8080:8080 \
   -e MANGA_TOKEN=你的口令 \
   -e MANGA_OCR_URL=http://你的OCR地址:8000 \
+  -e MANGA_OCR_ENGINE=local \
   -v $(pwd)/outputs:/data/outputs \
   manga-club-webapp
 ```
+
+> `MANGA_OCR_ENGINE=local` 是 CPU 镜像的默认值：镜像里没有 rapidocr/onnxruntime，
+> 识别必须走外部 OCR 服务。想要「单容器全离线」用 GPU 镜像或本机跑源码。
 
 ## 配合公网访问
 

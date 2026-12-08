@@ -14,10 +14,17 @@ COPY deploy/requirements-webapp.txt ./
 RUN pip install --no-cache-dir -r requirements-webapp.txt
 
 # 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）
-COPY src/webapp.py src/webui.html src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py ./
+COPY src/webapp.py src/webui.html src/reader.html \
+     src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py \
+     src/manga18_freetrans.py \
+     src/manga_llm.py src/manga_gpu.py src/manga_reader.py ./
 
+# CPU 镜像不自带 OCR 推理依赖（rapidocr/onnxruntime 会再涨 ~250MB），
+# 识别交给 ocr 服务：docker-compose 里设 MANGA_OCR_ENGINE=local。
+# 想要「单容器全离线」用 deploy/Dockerfile.gpu（或本机跑源码）。
 ENV MANGA_OUT=/data/outputs \
     MANGA_OCR_URL=http://ocr:8000 \
+    MANGA_OCR_ENGINE=local \
     MANGA_BASE=https://manga18fx.com
 
 RUN mkdir -p /data/outputs
