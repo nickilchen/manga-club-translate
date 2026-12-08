@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.MangaClub" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">#2b6cb0</item>
-        <item name="android:windowLightStatusBar">true</item>
+    <!-- 深色主题：阅读器是黑底，浅色状态栏/窗口背景会在进入阅读时闪一下白 -->
+    <style name="Theme.MangaClub" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#5b8cff</item>
+        <item name="android:windowBackground">#0e1013</item>
+        <item name="android:statusBarColor">#0e1013</item>
+        <item name="android:navigationBarColor">#0e1013</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>
