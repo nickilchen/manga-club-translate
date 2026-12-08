@@ -1885,6 +1885,11 @@ class TranslateOptions:
         return (self.engine or "vision").lower() == "local"
 
     @property
+    def use_localmt(self) -> bool:
+        """完整离线：本地 OCR 识别 + 本地 NLLB 翻译，全程不联网。"""
+        return (self.engine or "vision").lower() == "localmt"
+
+    @property
     def service_render(self) -> bool:
         """嵌字交给本地服务去做（而不是我们自己画）。"""
         return self.use_local and (self.local_render or "self").lower() == "service"
@@ -1897,7 +1902,7 @@ class TranslateOptions:
         下游代码一份就够，别复制。
         """
         return (self.use_ocr or self.use_paddle or self.use_ppocr
-                or self.use_umi)
+                or self.use_umi or self.use_localmt)
 
     @property
     def engine_tag(self) -> str:
@@ -1949,7 +1954,8 @@ class TranslateOptions:
             parts = ["hq" if self.local_hq else "fast",
                      "svc" if (self.local_render or "self").lower() == "service" else "self",
                      "" if self.render.translate_sfx else "nosfx"]
-        elif e == "ocr":
+        elif e in ("ocr", "localmt"):
+            # localmt 与 ocr 用同一套识别参数；翻译引擎不同靠前缀 e 区分，缓存不会串
             parts = [self.ocr_lang or "auto", self.ocr_rec_model or "",
                      f"h{int(self.ocr_slice_h)}", f"ov{int(self.ocr_slice_overlap)}",
                      f"mc{int(self.ocr_min_chars)}",
@@ -2208,6 +2214,16 @@ class Translator:
         with self._init_lock:
             if self._mt is not None:
                 return self._mt
+            # localmt：识别与翻译都在本机，不连任何在线翻译接口
+            if (opt.engine or "").lower() == "localmt":
+                try:
+                    import manga18_local_translate as lt
+                except ImportError as e:  # pragma: no cover
+                    raise TranslateError(f"缺 manga18_local_translate.py（离线翻译引擎）：{e}") from e
+                tr = lt.LocalTranslator(log=self.log)
+                self.log("离线翻译引擎：NLLB-200 ONNX（本机推理，不联网）")
+                self._mt = tr
+                return tr
             try:
                 import manga18_freetrans as mt
             except ImportError as e:  # pragma: no cover
@@ -2253,7 +2269,8 @@ class Translator:
             return self._ask_page_ppocr(path, opt)
         if opt.use_umi:
             return self._ask_page_umi(path, opt)
-        if opt.use_ocr:
+        if opt.use_ocr or opt.use_localmt:
+            # localmt 用同一条本地 OCR 识别链，翻译在 _mt_engine 里切到离线引擎
             return self._ask_page_ocr(path, opt)
         return self._ask_page_vision(path, opt)
 

@@ -144,7 +144,7 @@ class PipelineOptions:
 
     out_dir: Path = field(default_factory=lambda: core.default_out_dir())
     chapters: str = ""              # "3-8,12,15-"；空 = 用调用方传进来的那些话
-    engine: str = "local"           # local / vision / ocr / paddle / ppocr / umi
+    engine: str = "localmt"         # localmt(完整离线) / local / vision / ocr / paddle / ppocr / umi
     mode: str = "overlay"           # overlay | text | json | all
     pages: str = ""                 # 只翻某几页，例如 "1-5,8"
 
@@ -689,15 +689,26 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
     except ImportError:
         rows.append(("图形界面（tkinter）", False, "装 python 时勾上 tcl/tk"))
 
-    if (opt.engine or "").lower() == "local":
+    eng = (opt.engine or "localmt").lower()
+    if eng == "local":
         try:
             import manga_ocr_bridge as b
             info = b.LocalEngine(b.LocalOptions(url=opt.local_url)).check()
             rows.append(("本地汉化服务", True, info))
         except Exception as e:  # noqa: BLE001
             rows.append(("本地汉化服务", False, str(e).splitlines()[0]))
+    elif eng == "localmt":
+        try:
+            import manga18_local_translate as lt
+            deps = lt.have_engine()
+            rows.append(("离线翻译依赖(onnxruntime)", deps,
+                         "可用" if deps else "缺 onnxruntime/numpy/tokenizers"))
+            rows.append(("离线翻译模型(NLLB)", lt.models_ready(),
+                         "就绪（首次翻译会自动下载）" if lt.models_ready() else "未下载，首次翻译自动下载"))
+        except Exception as e:  # noqa: BLE001
+            rows.append(("离线翻译引擎", False, str(e).splitlines()[0]))
     else:
-        rows.append(("引擎", True, (opt.engine or "local")))
+        rows.append(("引擎", True, eng))
 
     width = max(len(n) for n, _, _ in rows)
     bad = 0
@@ -765,8 +776,9 @@ def _build_parser() -> argparse.ArgumentParser:
     common(sp_r, need_target=True)
     sp_r.add_argument("--chapters", default="", help='要汉化的话，例如 "3-8,12,15-"（默认全部）')
     sp_r.add_argument("--out", default="", help="输出目录（默认 ./downloads）")
-    sp_r.add_argument("--engine", default="local",
-                      choices=("local", "vision", "ocr", "paddle", "ppocr", "umi"))
+    sp_r.add_argument("--engine", default="localmt",
+                      choices=("localmt", "local", "vision", "ocr", "paddle", "ppocr", "umi"),
+                      help="localmt=本地识别+本地翻译(完整离线，默认)")
     sp_r.add_argument("--mode", default="overlay", choices=("overlay", "text", "json", "all"))
     sp_r.add_argument("--pages", default="", help='只翻某几页，例如 "1-5,8"')
     sp_r.add_argument("--dl-jobs", type=int, default=5, help="下载并发（默认 5）")

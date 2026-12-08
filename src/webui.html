@@ -221,7 +221,8 @@
 <div class="top">
   <div class="brand"><span class="dot"></span>一键汉化</div>
   <div class="lights">
-    <div class="light" id="ltOcr"><i></i><span>OCR 服务</span></div>
+    <div class="light" id="ltOcr"><i></i><span>OCR</span></div>
+    <div class="light" id="ltMt"><i></i><span>离线翻译</span></div>
     <div class="light" id="ltSite"><i></i><span>站点</span></div>
     <div class="light" id="ltFont"><i></i><span>字体</span></div>
     <span class="path" id="outPath"></span>
@@ -287,7 +288,8 @@
         <div class="field">
           <label>识别 / 翻译引擎</label>
           <select id="optEngine" onchange="onEngineChange()">
-            <option value="ocr" selected>内置 RapidOCR（零成本，推荐）</option>
+            <option value="localmt" selected>完整离线（本地识别+本地翻译，推荐）</option>
+            <option value="ocr">内置 RapidOCR + 在线翻译</option>
             <option value="local">外部服务（manga-ocr）</option>
             <option value="umi">Umi-OCR（本机）</option>
             <option value="paddle">PaddleOCR（在线）</option>
@@ -430,6 +432,18 @@ async function checkHealth(manual) {
       d.ocr.ok ? (d.ocr.engine === 'local' ? 'OCR 服务在线' : '内置 OCR 就绪')
                : (d.ocr.engine === 'local' ? 'OCR 服务未启动' : 'OCR 未就绪'));
     $('ltOcr').title = (d.ocr.engine === 'local' ? d.ocr.url : '本机内置引擎') + ' · ' + (d.ocr.detail || '');
+    // 离线翻译灯：localmt 模式显示 NLLB 状态；其它引擎隐藏
+    const mtEl = $('ltMt');
+    if (mtEl) {
+      if (d.mt && d.mt.offline) {
+        mtEl.style.display = '';
+        const mtGood = d.mt.ok && d.ocr.ok;
+        setLight('ltMt', mtGood, mtGood ? '离线翻译就绪' : '离线翻译未就绪');
+        mtEl.title = (d.mt.detail || '') + (d.mt.models_ready ? '' : '（模型首次翻译时自动下载）');
+      } else {
+        mtEl.style.display = 'none';
+      }
+    }
     setLight('ltSite', d.site.ok, d.site.ok ? '站点可达' : '站点被拦');
     $('ltSite').title = d.site.base + ' · ' + (d.site.detail || '');
     // 只有本地/内网地址才算「演示镜像站」；manga18fx 等真实源即使不是官方域名也正常显示

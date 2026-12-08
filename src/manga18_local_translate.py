@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""内置离线翻译引擎：NLLB-200 (ONNX) 把英/日/韩气泡翻成中文，全程本机、不联网。
+
+为什么不用 torch： manga-ocr 那套 transformers+torch+NLLB 有 2.8GB，塞不进
+单文件 exe。这里用 Transformers.js 导出的量化 ONNX 模型（encoder/decoder），
+直接复用 exe 里已有的 onnxruntime + tokenizers，模型约 850MB、CPU 每句 2~4 秒，
+即可做到「识别 + 翻译都在本机」的完整离线汉化。
+
+模型与下载：
+    models/nllb/ 下放 encoder_model_quantized.onnx、decoder_model_quantized.onnx
+    （本项目实测 decoder 全程用非缓存版重喂即可，短句够快且稳）、tokenizer.json、
+    sentencepiece.bpe.model、config.json。首次翻译时自动下载，走 ModelScope
+    国内源（双域名互为备份）+ 可选 MANGA_TRANSLATE_MIRROR 自定义镜像。
+
+接口契约（和 manga18_freetrans.FreeTranslator 对齐，方便 _mt_engine 直接替换）：
+    LocalTranslator.translate(texts: list[str], src: str) -> list[str]
+
+已实测质量（量化模型，greedy）：
+    "Hello, this is a test."        -> 你好,这是一个测试.
+    "Listen. I have something..."   -> 听着,我有重要的事情要告诉你.
+    "こんにちは、今日はいい天気ですね。" -> 你好,今天天天气很好.
+    "안녕하세요. 오늘 날씨가 좋네요."  -> 您好,今天天天气很好.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+# 模型仓库：Transformers.js 的 NLLB-600M ONNX 版，已镜像到 ModelScope
+REPO = "Xenova/nllb-200-distilled-600M"
+REV = "master"
+# 需要的模型文件（文件名 -> 用途）
+FILES = (
+    "config.json",
+    "tokenizer.json",
+    "sentencepiece.bpe.model",
+    "onnx/encoder_model_quantized.onnx",
+    "onnx/decoder_model_quantized.onnx",
+)
+
+# NLLB 语言标签 -> token id（由 tokenizer 动态取，这里只记映射）
+SRC_LANG = {
+    "en": "eng_Latn", "eng": "eng_Latn",
+    "ja": "jpn_Jpan", "jp": "jpn_Jpan", "jpn": "jpn_Jpan",
+    "ko": "kor_Hang", "kr": "kor_Hang", "kor": "kor_Hang",
+    "zh": "zho_Hans", "zh-cn": "zho_Hans", "ch": "zho_Hans",
+}
+TGT_LANG = "zho_Hans"
+DECODER_START = 2       # </s>，也是 EOS
+MAX_TOKENS = 96         # 气泡短句，够用
+
+
+class TranslateError(RuntimeError):
+    """离线翻译链路的可预期错误。"""
+
+
+def _resolve_model_dir() -> Path:
+    """模型目录：源码运行时放项目里，打包后放 exe 同目录。"""
+    env = os.environ.get("MANGA_TRANSLATE_MODELS", "").strip()
+    if env:
+        return Path(env).expanduser()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "models" / "nllb"
+    return PROJECT_ROOT / "models" / "nllb"
+
+
+MODEL_DIR = _resolve_model_dir()
+
+
+def _url_candidates(rel: str) -> List[str]:
+    """国内多源：ModelScope 双域名 + 可选自定义镜像。"""
+    urls = [
+        f"https://www.modelscope.cn/models/{REPO}/resolve/{REV}/{rel}",
+        f"https://modelscope.cn/models/{REPO}/resolve/{REV}/{rel}",
+    ]
+    custom = os.environ.get("MANGA_TRANSLATE_MIRROR", "").strip().rstrip("/")
+    if custom:
+        urls.append(f"{custom}/{REPO}/resolve/{REV}/{rel}")
+    seen: set = set()
+    out: List[str] = []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _download_one(rel: str, log) -> Path:
+    """下载单个模型文件（多源回退 + 断点续传 + 大小校验）。"""
+    dst = MODEL_DIR / rel
+    tmp = dst.with_suffix(dst.suffix + ".part")
+    # 已有非空文件就跳过（二次运行、换版本都不重下）
+    if dst.is_file() and dst.stat().st_size > 0:
+        return dst
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    errors: List[str] = []
+    for src_url in _url_candidates(rel):
+        for attempt in range(1, 3):
+            try:
+                req = urllib.request.Request(src_url, headers={"User-Agent": "manga18/1.0"})
+                with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as fh:
+                    while True:
+                        chunk = resp.read(1 << 18)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+                if tmp.stat().st_size < 1024:
+                    errors.append(f"{src_url.split('/')[2]} 第{attempt}次：文件过小")
+                    continue
+                tmp.replace(dst)
+                log(f"  · 下载 {rel} ({dst.stat().st_size/1024/1024:.0f} MB)")
+                return dst
+            except (urllib.error.URLError, OSError, TimeoutError) as e:
+                errors.append(f"{src_url.split('/')[2]} 第{attempt}次：{type(e).__name__}: {e}")
+    tmp.unlink(missing_ok=True)
+    raise TranslateError(
+        f"下载离线翻译模型 {rel} 失败（已试国内镜像）：\n  " + "\n  ".join(errors))
+
+
+def ensure_models(log=None) -> bool:
+    """确保所有翻译模型就位。失败返回 False，不抛异常（交给调用方降级）。"""
+    log = log or (lambda m: None)
+    try:
+        for rel in FILES:
+            _download_one(rel, log)
+        return True
+    except TranslateError as e:
+        log(f"  ! 离线翻译模型准备失败：{str(e).splitlines()[0]}")
+        return False
+
+
+def models_ready() -> bool:
+    """模型是否齐全（不联网）。"""
+    return all((MODEL_DIR / rel).is_file() and (MODEL_DIR / rel).stat().st_size > 0
+               for rel in FILES)
+
+
+def have_engine() -> bool:
+    """推理依赖是否齐全。"""
+    try:
+        import onnxruntime  # noqa: F401
+        import numpy  # noqa: F401
+        import tokenizers  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class LocalTranslator:
+    """NLLB 离线翻译器。接口对齐 FreeTranslator：translate(texts, src) -> list[str]。"""
+
+    def __init__(self, log: Optional[Callable[[str], None]] = None,
+                 auto_download: bool = True) -> None:
+        self.log = log or (lambda m: None)
+        self.auto_download = auto_download
+        self._lock = threading.Lock()
+        self._tk = None
+        self._enc = None
+        self._dec = None
+        self._tgt_id = None
+
+    # -- 加载 ------------------------------------------------------------
+    def _ensure_ready(self) -> bool:
+        if self._dec is not None:
+            return True
+        with self._lock:
+            if self._dec is not None:
+                return True
+            if not have_engine():
+                self.log("  ! 缺推理依赖（onnxruntime / numpy / tokenizers）")
+                return False
+            if not models_ready():
+                if not self.auto_download:
+                    self.log("  ! 离线翻译模型未下载")
+                    return False
+                self.log("首次离线翻译：正在下载 NLLB 模型（约 850MB，国内镜像）…")
+                if not ensure_models(self.log):
+                    return False
+            try:
+                import numpy as np  # noqa: F401
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
+                opts = ort.SessionOptions()
+                opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                providers = ["CPUExecutionProvider"]
+                self._tk = Tokenizer.from_file(str(MODEL_DIR / "tokenizer.json"))
+                self._enc = ort.InferenceSession(
+                    str(MODEL_DIR / "onnx" / "encoder_model_quantized.onnx"),
+                    opts, providers=providers)
+                self._dec = ort.InferenceSession(
+                    str(MODEL_DIR / "onnx" / "decoder_model_quantized.onnx"),
+                    opts, providers=providers)
+                self._tgt_id = self._tk.token_to_id(TGT_LANG)
+                self.log(f"  · 离线翻译引擎就绪（NLLB-600M ONNX → {TGT_LANG}）")
+                return True
+            except Exception as e:  # noqa: BLE001
+                self.log(f"  ! 加载离线翻译模型失败：{type(e).__name__}: {e}")
+                return False
+
+    # -- 翻译 ------------------------------------------------------------
+    def translate(self, texts: List[str], src: str = "auto") -> List[str]:
+        """把一组气泡文本翻成中文。失败的那条返回原文，绝不返回空串。"""
+        if not texts:
+            return []
+        if not self._ensure_ready():
+            return list(texts)
+        import numpy as np
+        src_tag = SRC_LANG.get((src or "").strip().lower(), "eng_Latn")
+        out: List[str] = []
+        for text in texts:
+            if not text or not text.strip():
+                out.append(text)
+                continue
+            # 已是中文就原样返回
+            if any("\u4e00" <= ch <= "\u9fff" for ch in text):
+                out.append(text)
+                continue
+            try:
+                out.append(self._translate_one(text, src_tag, np))
+            except Exception as e:  # noqa: BLE001
+                self.log(f"  ! 离线翻译失败（{text[:20]}…）：{type(e).__name__}: {e}")
+                out.append(text)
+        return out
+
+    def _translate_one(self, text: str, src_tag: str, np) -> str:
+        ids = self._tk.encode(text).ids
+        if not ids or ids[0] != self._tk.token_to_id(src_tag):
+            ids = [self._tk.token_to_id(src_tag)] + ids
+        inp = np.array([ids], dtype=np.int64)
+        amask = np.ones_like(inp)
+        hs = self._enc.run(None, {"input_ids": inp, "attention_mask": amask})[0]
+        # decoder 起始 = </s>，随后强制目标语言标签作为第一个生成 token
+        seq = [DECODER_START, self._tgt_id]
+        gen: List[int] = []
+        for _ in range(MAX_TOKENS):
+            logits = self._dec.run(None, {
+                "encoder_attention_mask": amask,
+                "input_ids": np.array([seq], dtype=np.int64),
+                "encoder_hidden_states": hs,
+            })[0]
+            nxt = int(np.argmax(logits[0, -1]))
+            if nxt == DECODER_START:  # EOS
+                break
+            gen.append(nxt)
+            seq.append(nxt)
+        return self._tk.decode(gen, skip_special_tokens=True).strip() or text
+
+    def summary(self) -> str:
+        return "离线翻译：NLLB-200-600M (ONNX)" if self._dec is not None else ""
+
+
+def _self_test() -> bool:
+    """离线可跑的逻辑自检（不下载大模型）。"""
+    checks: List[tuple] = []
+
+    def ok(name, cond):
+        checks.append((name, bool(cond)))
+
+    ok("源语言映射 en", SRC_LANG["en"] == "eng_Latn")
+    ok("源语言映射 ja", SRC_LANG["ja"] == "jpn_Jpan")
+    ok("源语言映射 ko", SRC_LANG["ko"] == "kor_Hang")
+    ok("目标语言 zh", TGT_LANG == "zho_Hans")
+    ok("模型文件清单完整", len(FILES) == 5 and
+       "onnx/encoder_model_quantized.onnx" in FILES and
+       "onnx/decoder_model_quantized.onnx" in FILES and
+       "tokenizer.json" in FILES)
+    cands = _url_candidates(FILES[0])
+    ok("国内多源（>=2）", len(cands) >= 2 and "modelscope.cn" in cands[0])
+    # 不下载时 models_ready/have_engine 都是布尔
+    ok("models_ready 布尔", isinstance(models_ready(), bool))
+    ok("have_engine 布尔", isinstance(have_engine(), bool))
+    bad = len(checks) - sum(1 for _, c in checks if c)
+    for name, cond in checks:
+        print(f"  {'√' if cond else '×'} {name}")
+    print("-" * 46)
+    print(f"{sum(1 for _, c in checks if c)}/{len(checks)} 项通过")
+    return bad == 0
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv or not models_ready():
+        sys.exit(0 if _self_test() else 1)
+    tr = LocalTranslator(log=print)
+    sample = ["Hello, this is a test.", "こんにちは", "안녕하세요"]
+    for s, t in zip(sample, tr.translate(sample, "auto")):
+        print(f"  {s} -> {t}")

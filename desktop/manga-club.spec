@@ -8,11 +8,13 @@ src = '../src'
 # collect_all 把它们的 datas / binaries / hiddenimports 一并收进来，缺一就跑不起来。
 ocr_datas, ocr_binaries, ocr_hidden = collect_all('rapidocr_onnxruntime')
 ort_datas, ort_binaries, ort_hidden = collect_all('onnxruntime')
+# 离线翻译：tokenizers 带 Rust 原生扩展，必须 collect；onnxruntime 已含在上面
+tok_datas, tok_binaries, tok_hidden = collect_all('tokenizers')
 
 a = Analysis(
     ['main.py'],
     pathex=[src],
-    binaries=ocr_binaries + ort_binaries,
+    binaries=ocr_binaries + ort_binaries + tok_binaries,
     # 把核心模块和 WebUI 作为数据打包，运行时通过 sys._MEIPASS 找到
     datas=[
         (src + '/webapp.py', '.'),
@@ -21,11 +23,12 @@ a = Analysis(
         (src + '/manga18_translate.py', '.'),
         (src + '/manga18_freetrans.py', '.'),
         (src + '/manga18_ocr.py', '.'),
+        (src + '/manga18_local_translate.py', '.'),
         (src + '/manga18_paddleocr.py', '.'),
         (src + '/manga18_ppocr.py', '.'),
         (src + '/manga_ocr_bridge.py', '.'),
         (src + '/manga_pipeline.py', '.'),
-    ] + ocr_datas + ort_datas,
+    ] + ocr_datas + ort_datas + tok_datas,
     hiddenimports=[
         'webview',
         'webview.platforms.win32',
@@ -45,7 +48,7 @@ a = Analysis(
         'requests',
         'multiprocessing',
         'multiprocessing.spawn',
-    ] + collect_submodules('uvicorn') + ocr_hidden + ort_hidden,
+    ] + collect_submodules('uvicorn') + ocr_hidden + ort_hidden + tok_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -13,3 +13,6 @@ lxml>=5.0
 rapidocr-onnxruntime>=1.2.3
 pillow>=10.0
 numpy<2.0
+
+# 完整离线翻译：NLLB ONNX 推理（tokenizer 用 tokenizers，模型首次自动下载）
+tokenizers>=0.15

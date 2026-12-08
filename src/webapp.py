@@ -50,8 +50,9 @@ import manga_pipeline as pipe
 HERE = Path(__file__).resolve().parent
 OUT_DIR = Path(os.environ.get("MANGA_OUT") or (HERE / "outputs")).resolve()
 OCR_URL = (os.environ.get("MANGA_OCR_URL") or "http://127.0.0.1:8000").rstrip("/")
-# 默认用内置 RapidOCR（自包含，不依赖任何外部服务）。可用环境变量切回 local。
-DEFAULT_ENGINE = (os.environ.get("MANGA_OCR_ENGINE") or "ocr").strip().lower()
+# 默认完整离线：本地 OCR 识别 + 本地 NLLB 翻译，不连任何服务/在线接口。
+# 可用环境变量切到 ocr（仅识别离线、翻译走在线）或 local（外部 manga-ocr 服务）。
+DEFAULT_ENGINE = (os.environ.get("MANGA_OCR_ENGINE") or "localmt").strip().lower()
 
 # 站点地址可换：自建镜像 / 内网反代 / 本地联调都用它（默认就是官方站）
 if os.environ.get("MANGA_BASE"):
@@ -307,6 +308,7 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
                proxy: str = Query("", description="可选，HTTP 代理")):
     ocr: Dict[str, Any] = {"url": OCR_URL, "ok": False, "detail": "",
                             "engine": DEFAULT_ENGINE}
+    mt_state: Dict[str, Any] = {"ok": False, "detail": "", "offline": False}
     if DEFAULT_ENGINE == "local":
         # 用户显式要用外部 manga-ocr 服务：照旧探活
         try:
@@ -319,7 +321,7 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
         except Exception as e:  # noqa: BLE001
             ocr["detail"] = f"{type(e).__name__}: {e}"
     else:
-        # 默认走内置 RapidOCR：不连任何服务，只看引擎与模型在不在本机
+        # 内置 OCR（localmt / ocr）：不连任何服务，只看引擎与模型在不在本机
         try:
             import manga18_ocr as mo
             if not mo.have_engine():
@@ -339,6 +341,22 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
                 ocr["missing"] = missing
         except Exception as e:  # noqa: BLE001
             ocr["detail"] = f"内置 OCR 检测失败：{type(e).__name__}: {e}"
+        # localmt 额外检查本地离线翻译引擎
+        if DEFAULT_ENGINE == "localmt":
+            try:
+                import manga18_local_translate as lt
+                deps = lt.have_engine()
+                ready = lt.models_ready()
+                mt_state = {
+                    "ok": bool(deps), "offline": True,
+                    "detail": ("离线翻译就绪（NLLB，全语种）" if ready else
+                               "离线翻译引擎可用，模型首次翻译时自动下载"),
+                    "models_ready": ready, "model_dir": str(lt.MODEL_DIR),
+                }
+                if not deps:
+                    mt_state["detail"] = "缺离线翻译依赖（onnxruntime/tokenizers）"
+            except Exception as e:  # noqa: BLE001
+                mt_state["detail"] = f"离线翻译检测失败：{type(e).__name__}: {e}"
 
     site: Dict[str, Any] = {"base": core.BASE, "ok": False, "detail": ""}
     now = time.time()
@@ -362,7 +380,7 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
         font = str(tr.find_cjk_font())
     except Exception:  # noqa: BLE001
         fonts_ok = False
-    return {"ocr": ocr, "site": site, "out_dir": OUT_DIR.name,
+    return {"ocr": ocr, "mt": mt_state, "site": site, "out_dir": OUT_DIR.name,
             "font": font, "fonts_ok": fonts_ok,
             "jobs": len(JOBS)}
 

@@ -5,9 +5,13 @@
 exe 内置完整后端（FastAPI + 抓取 + 翻译 + WebUI），启动后在本地回环地址
 起一个 HTTP 服务，WebView 直接加载 127.0.0.1，不依赖任何远程服务器或域名。
 
+默认完整离线：OCR 识别 + 翻译都在本机（NLLB ONNX），不联网、不需要 API key。
+首次识别外语/翻译时自动从国内镜像下载模型到 exe 同目录 models/，之后离线可用。
+
 可选配置（都放在 exe 同目录，没有也能启动）：
-  manga18_config.json  翻译 API：{"api_base": "...", "api_key": "sk-...", "model": "..."}
-  desktop_config.json  高级项：{"ocr_url": "...", "port": 0}
+  desktop_config.json  高级项：{"engine": "localmt", "port": 0}
+                       engine 可选 localmt(完整离线) / ocr(识别离线+翻译在线) / local(外部服务)
+  manga18_config.json  仅 ocr/vision 引擎的在线翻译 API 才需要
 """
 from __future__ import annotations
 
@@ -62,14 +66,15 @@ def run_server(port: int) -> None:
     os.environ["MANGA_OUT"] = str(root / "outputs")
     # 口令留空：本地回环只有本机能访问，不需要鉴权
     os.environ["MANGA_TOKEN"] = ""
-    # OCR 默认用内置 RapidOCR（自包含、不连任何服务）。
+    # 默认完整离线：本地 OCR 识别 + 本地 NLLB 翻译，全程不联网、不连任何服务。
     # 模型下载到 exe 同目录的 models/（可写、跨版本持久）；国内镜像多源回退。
     os.environ["MANGA_OCR_MODELS"] = str(root / "models")
+    os.environ["MANGA_TRANSLATE_MODELS"] = str(root / "models" / "nllb")
     ocr = str(cfg.get("ocr_url", "")).strip()
     if ocr:
         # 用户显式配了外部 manga-ocr 服务并指定 engine=local 时才走它
         os.environ["MANGA_OCR_URL"] = ocr
-    engine = str(cfg.get("engine") or "ocr").strip().lower()
+    engine = str(cfg.get("engine") or "localmt").strip().lower()
     os.environ["MANGA_OCR_ENGINE"] = engine
     if engine == "local" and ocr:
         os.environ["MANGA_OCR_URL"] = ocr
