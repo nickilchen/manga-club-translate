@@ -1848,6 +1848,20 @@ class TranslateOptions:
     # service = 直接用服务端回填好的图（它的气泡擦除是专门为漫画调的）。
     local_render: str = "self"
 
+    # ---- 大模型翻译参数（engine=llm 时生效）----
+    # 和 vision 的区别：vision 是「模型看图，自己找框 + 翻译」；llm 是
+    # 「本地 OCR 找框认字，模型只翻文本」。后者便宜、快、可控，且能用上
+    # 文本能力更强的模型（DeepSeek 之类没有视觉的）。框的准确度靠 OCR，
+    # 译文的连贯性靠整页批量 —— 两边各干擅长的事。
+    llm_provider: str = ""
+    llm_base: str = ""
+    llm_key: str = ""
+    llm_model: str = ""
+    llm_temperature: float = 0.3
+    llm_batch: int = 24
+    llm_glossary: str = ""
+    llm_context: int = 8
+
     # ---- 免费翻译链参数（走 ocr / paddle / ppocr / umi 任何一个都要用）----
     # 这一组不属于某个识别引擎：识别完之后，把**文本**交给免费接口去翻，
     # 这一步四条路完全一样。
@@ -1894,6 +1908,11 @@ class TranslateOptions:
         return (self.engine or "vision").lower() == "localmt"
 
     @property
+    def use_llm(self) -> bool:
+        """本地 OCR 识别 + 大模型翻译（云端 API 或本机 vLLM/Ollama）。"""
+        return (self.engine or "vision").lower() == "llm"
+
+    @property
     def service_render(self) -> bool:
         """嵌字交给本地服务去做（而不是我们自己画）。"""
         return self.use_local and (self.local_render or "self").lower() == "service"
@@ -1906,7 +1925,7 @@ class TranslateOptions:
         下游代码一份就够，别复制。
         """
         return (self.use_ocr or self.use_paddle or self.use_ppocr
-                or self.use_umi or self.use_localmt)
+                or self.use_umi or self.use_localmt or self.use_llm)
 
     @property
     def engine_tag(self) -> str:
@@ -1958,13 +1977,20 @@ class TranslateOptions:
             parts = ["hq" if self.local_hq else "fast",
                      "svc" if (self.local_render or "self").lower() == "service" else "self",
                      "" if self.render.translate_sfx else "nosfx"]
-        elif e in ("ocr", "localmt"):
-            # localmt 与 ocr 用同一套识别参数；翻译引擎不同靠前缀 e 区分，缓存不会串
+        elif e in ("ocr", "localmt", "llm"):
+            # localmt / llm 与 ocr 用同一套识别参数；翻译引擎不同靠前缀 e 区分，缓存不会串。
+            # llm 还要把模型名、术语表、上下文条数算进去 —— 换模型/改术语表译文就变了，
+            # 不带上就会出现「设置改了但输出没变」的静默失效。
             parts = [self.ocr_lang or "auto", self.ocr_rec_model or "",
                      f"h{int(self.ocr_slice_h)}", f"ov{int(self.ocr_slice_overlap)}",
                      f"mc{int(self.ocr_min_chars)}",
                      "" if self.ocr_drop_watermark else "keepwm",
                      self.ocr_extra_watermarks or ""]
+            if e == "llm":
+                gl = (hashlib.sha1(self.llm_glossary.encode("utf-8")).hexdigest()[:8]
+                      if self.llm_glossary else "nogl")
+                parts += [self.llm_model or "default", f"gl{gl}",
+                          f"ctx{int(self.llm_context)}", f"t{self.llm_temperature:.2f}"]
         else:
             return "vision"
         sig = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:8]
@@ -2228,6 +2254,33 @@ class Translator:
                 self.log("离线翻译引擎：NLLB-200 ONNX（本机推理，不联网）")
                 self._mt = tr
                 return tr
+            # llm：本地 OCR 认字 + 大模型翻文本（云端 API 或本机 vLLM/Ollama）
+            if (opt.engine or "").lower() == "llm":
+                try:
+                    import manga_llm
+                except ImportError as e:  # pragma: no cover
+                    raise TranslateError(f"缺 manga_llm.py（大模型翻译引擎）：{e}") from e
+                cfg = manga_llm.load_config(
+                    {"provider": opt.llm_provider, "base": opt.llm_base,
+                     "key": opt.llm_key, "model": opt.llm_model,
+                     "temperature": opt.llm_temperature, "batch": opt.llm_batch,
+                     "glossary": opt.llm_glossary, "context_lines": opt.llm_context,
+                     "proxy": self.cfg.proxy},
+                    provider=opt.llm_provider)
+                if not cfg.base or not cfg.model:
+                    raise TranslateError(
+                        "大模型引擎还没配好：需要「服务商 / 接口地址 / 模型」三项。\n"
+                        "  界面：设置 → 大模型；命令行：--llm-provider deepseek --llm-key sk-xxx\n\n"
+                        + manga_llm.describe_providers())
+                client = manga_llm.LLMClient(cfg, log=self.log)
+                client.check()
+                tr = manga_llm.LLMTranslator(cfg, log=self.log, client=client)
+                gl = len(tr.glossary)
+                self.log(f"大模型翻译：{cfg.model} @ {cfg.base}"
+                         + (f" · 术语 {gl} 条" if gl else "")
+                         + (" · 本机模型" if cfg.is_local else ""))
+                self._mt = tr
+                return tr
             try:
                 import manga18_freetrans as mt
             except ImportError as e:  # pragma: no cover
@@ -2273,8 +2326,8 @@ class Translator:
             return self._ask_page_ppocr(path, opt)
         if opt.use_umi:
             return self._ask_page_umi(path, opt)
-        if opt.use_ocr or opt.use_localmt:
-            # localmt 用同一条本地 OCR 识别链，翻译在 _mt_engine 里切到离线引擎
+        if opt.use_ocr or opt.use_localmt or opt.use_llm:
+            # 三条路共用本地 OCR 识别链，翻译在 _mt_engine 里按引擎切换
             return self._ask_page_ocr(path, opt)
         return self._ask_page_vision(path, opt)
 

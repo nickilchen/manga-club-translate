@@ -173,6 +173,16 @@ class PipelineOptions:
     model: str = ""
     api_proxy: str = ""
 
+    # -- llm 引擎（本地 OCR + 大模型翻译）--
+    llm_provider: str = ""
+    llm_base: str = ""
+    llm_key: str = ""
+    llm_model: str = ""
+    llm_temperature: float = 0.3
+    llm_batch: int = 24
+    llm_glossary: str = ""
+    llm_context: int = 8
+
     dry_run: bool = False           # 只列计划，不下载不翻译
 
     def out_root(self, title: str) -> Path:
@@ -347,6 +357,14 @@ class Pipeline:
             local_url=o.local_url,
             local_hq=bool(o.local_hq),
             local_render=o.local_render or "self",
+            llm_provider=o.llm_provider or "",
+            llm_base=o.llm_base or "",
+            llm_key=o.llm_key or "",
+            llm_model=o.llm_model or "",
+            llm_temperature=float(o.llm_temperature or 0.3),
+            llm_batch=int(o.llm_batch or 24),
+            llm_glossary=o.llm_glossary or "",
+            llm_context=int(o.llm_context or 8),
         )
 
     # -- 选漫画 ----------------------------------------------------------
@@ -703,6 +721,16 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
     except ImportError:
         rows.append(("图形界面（tkinter）", False, "装 python 时勾上 tcl/tk"))
 
+    # GPU 单独一行：它不影响「能不能跑」，只影响「跑多快」，所以没卡时打 · 不算失败
+    try:
+        import manga_gpu
+        g = manga_gpu.detect()
+        rows.append(("GPU 加速", (True if g.active else None), manga_gpu.describe()))
+        if g.present and not g.active and manga_gpu.hint():
+            rows.append(("GPU 未启用", False, manga_gpu.hint().splitlines()[0]))
+    except Exception as e:  # noqa: BLE001
+        rows.append(("GPU 探测", None, f"{type(e).__name__}: {e}"))
+
     eng = (opt.engine or "localmt").lower()
     if eng == "local":
         try:
@@ -721,6 +749,23 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
                          "就绪（首次翻译会自动下载）" if lt.models_ready() else "未下载，首次翻译自动下载"))
         except Exception as e:  # noqa: BLE001
             rows.append(("离线翻译引擎", False, str(e).splitlines()[0]))
+    elif eng == "llm":
+        try:
+            import manga_llm
+            cfg = manga_llm.load_config(
+                {"provider": opt.llm_provider, "base": opt.llm_base,
+                 "key": opt.llm_key, "model": opt.llm_model,
+                 "glossary": opt.llm_glossary}, provider=opt.llm_provider)
+            ok = bool(cfg.base and cfg.model)
+            rows.append(("大模型接口", ok, f"{cfg.model or '(缺模型)'} @ {cfg.base or '(缺地址)'}"))
+            rows.append(("大模型 Key", True if (cfg.key or cfg.is_local) else False,
+                         "已配置" if cfg.key else ("本机模型，无需 Key" if cfg.is_local
+                                                 else "未配置（MANGA_LLM_KEY 或界面里填）")))
+            g = len(manga_llm.parse_glossary(cfg.glossary))
+            if g:
+                rows.append(("术语表", True, f"{g} 条"))
+        except Exception as e:  # noqa: BLE001
+            rows.append(("大模型引擎", False, str(e).splitlines()[0]))
     else:
         rows.append(("引擎", True, eng))
 
@@ -791,8 +836,9 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_r.add_argument("--chapters", default="", help='要汉化的话，例如 "3-8,12,15-"（默认全部）')
     sp_r.add_argument("--out", default="", help="输出目录（默认 ./downloads）")
     sp_r.add_argument("--engine", default="localmt",
-                      choices=("localmt", "local", "vision", "ocr", "paddle", "ppocr", "umi"),
-                      help="localmt=本地识别+本地翻译(完整离线，默认)")
+                      choices=("localmt", "local", "vision", "llm", "ocr", "paddle", "ppocr", "umi"),
+                      help="localmt=本地识别+本地翻译(完整离线，默认)；"
+                           "llm=本地识别+大模型翻译")
     sp_r.add_argument("--mode", default="overlay", choices=("overlay", "text", "json", "all"))
     sp_r.add_argument("--pages", default="", help='只翻某几页，例如 "1-5,8"')
     sp_r.add_argument("--dl-jobs", type=int, default=5, help="下载并发（默认 5）")
@@ -815,6 +861,16 @@ def _build_parser() -> argparse.ArgumentParser:
     v.add_argument("--api-base", default="")
     v.add_argument("--api-key", default="")
     v.add_argument("--model", default="")
+    m = sp_r.add_argument_group("大模型翻译（--engine llm）")
+    m.add_argument("--llm-provider", default="",
+                   help="deepseek / qwen / zhipu / moonshot / siliconflow / ollama / vllm …")
+    m.add_argument("--llm-base", default="", help="OpenAI 兼容接口地址（覆盖服务商预设）")
+    m.add_argument("--llm-key", default="", help="API Key（本机模型不用填）")
+    m.add_argument("--llm-model", default="", help="模型名，例如 deepseek-chat")
+    m.add_argument("--llm-glossary", default="", help="术语表：每行 原名=译名")
+    m.add_argument("--llm-batch", type=int, default=24, help="每次请求几条气泡（默认 24）")
+    m.add_argument("--llm-context", type=int, default=8, help="带多少条前文译文做参考")
+    m.add_argument("--llm-temperature", type=float, default=0.3)
 
     sub.add_parser("doctor", help="检查环境（Pillow / 字体 / 本地服务）")
     return p
@@ -848,6 +904,14 @@ def _opt_from_args(a) -> PipelineOptions:
     o.api_key = getattr(a, "api_key", "") or ""
     o.model = getattr(a, "model", "") or ""
     o.api_proxy = o.proxy
+    o.llm_provider = getattr(a, "llm_provider", "") or ""
+    o.llm_base = getattr(a, "llm_base", "") or ""
+    o.llm_key = getattr(a, "llm_key", "") or ""
+    o.llm_model = getattr(a, "llm_model", "") or ""
+    o.llm_glossary = getattr(a, "llm_glossary", "") or ""
+    o.llm_batch = int(getattr(a, "llm_batch", 24) or 24)
+    o.llm_context = int(getattr(a, "llm_context", 8) or 8)
+    o.llm_temperature = float(getattr(a, "llm_temperature", 0.3) or 0.3)
     return o
 
 
