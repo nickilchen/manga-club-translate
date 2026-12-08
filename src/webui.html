@@ -109,6 +109,11 @@
     border-radius:7px;background:#fbfcfd;outline:none}
   .field input:focus,.field select:focus{border-color:var(--accent);background:#fff}
   .field.wide{grid-column:1/-1}
+  .field textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:7px;
+    background:#fbfcfd;outline:none;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
+  .field textarea:focus{border-color:var(--accent);background:#fff}
+  .triple{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:6px}
+  @media(max-width:640px){.triple{grid-template-columns:1fr}}
   .hint{font-size:11.5px;color:var(--ink3);margin-top:4px;line-height:1.45}
   .check{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2);padding-top:20px}
 
@@ -256,9 +261,12 @@
   <div class="lights">
     <div class="light" id="ltOcr"><i></i><span>OCR</span></div>
     <div class="light" id="ltMt"><i></i><span>离线翻译</span></div>
+    <div class="light" id="ltLlm" style="display:none"><i></i><span>大模型</span></div>
+    <div class="light" id="ltGpu"><i></i><span>GPU</span></div>
     <div class="light" id="ltSite"><i></i><span>站点</span></div>
     <div class="light" id="ltFont"><i></i><span>字体</span></div>
     <span class="path" id="outPath"></span>
+    <a class="btn sm" href="/reader" target="_blank" rel="noopener" title="书架 + 在线阅读">看书 →</a>
     <button class="btn sm" onclick="openModels()" title="下载离线翻译 / 多语种识别模型">模型下载</button>
     <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
   </div>
@@ -319,10 +327,11 @@
     <details class="set" id="setBox">
       <summary>③ 设置（一般不用动）</summary>
       <div class="fields">
-        <div class="field">
+        <div class="field wide">
           <label>识别 / 翻译引擎</label>
           <select id="optEngine" onchange="onEngineChange()">
             <option value="localmt" selected>完整离线（本地识别+本地翻译，推荐）</option>
+            <option value="llm">大模型翻译（本地识别 + LLM，质量最好）</option>
             <option value="ocr">内置 RapidOCR + 在线翻译</option>
             <option value="local">外部服务（manga-ocr）</option>
             <option value="umi">Umi-OCR（本机）</option>
@@ -330,6 +339,41 @@
             <option value="ppocr">PP-OCR（在线）</option>
             <option value="vision">视觉大模型（按图计费）</option>
           </select>
+        </div>
+
+        <!-- 大模型：只在 engine=llm 时显示 -->
+        <div class="field wide llm" style="display:none">
+          <label>大模型服务商</label>
+          <select id="optLlmProvider" onchange="onLlmProvider()">
+            <option value="">— 选择服务商（或下面手填）—</option>
+          </select>
+          <div class="hint" id="llmHint">云端 API 和本机模型都行：Ollama / vLLM 走 GPU，不花钱也不联网。</div>
+        </div>
+        <div class="field wide llm" style="display:none">
+          <label>接口地址 / 模型 / API Key</label>
+          <div class="triple">
+            <input id="optLlmBase" placeholder="https://api.deepseek.com/v1" spellcheck="false">
+            <input id="optLlmModel" placeholder="deepseek-chat" spellcheck="false">
+            <input id="optLlmKey" type="password" placeholder="sk-…（本机模型留空）" autocomplete="off">
+          </div>
+          <div class="hint">Key 只在本页和本次任务里用，不写进产物目录；关掉页面就没了。</div>
+        </div>
+        <div class="field wide llm" style="display:none">
+          <label>术语表（每行一条 原名=译名，可空）</label>
+          <textarea id="optLlmGlossary" rows="3" spellcheck="false"
+            placeholder="Alice=爱丽丝&#10;Black Dragon=黑龙&#10;代理=代理人"></textarea>
+        </div>
+        <div class="field wide llm" style="display:none">
+          <label>批量 / 前文参考 / 温度</label>
+          <div class="triple">
+            <input id="optLlmBatch" type="number" min="4" max="60" value="24" title="每次请求几条气泡">
+            <input id="optLlmCtx" type="number" min="0" max="30" value="8" title="带多少条前文译文做参考">
+            <input id="optLlmTemp" type="number" min="0" max="1" step="0.1" value="0.3" title="温度，越低越稳定">
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
+            <button class="btn sm" type="button" onclick="testLlm()">测试连接</button>
+            <span id="llmStatus" style="font-size:12px;color:var(--ink3)"></span>
+          </div>
         </div>
         <div class="field">
           <label>本地服务地址</label>
@@ -388,6 +432,8 @@
       <span id="jStage">准备中…</span>
       <span class="sp" style="flex:1"></span>
       <span id="jElapsed" style="color:var(--ink3);font-size:12.5px"></span>
+      <a class="btn sm" id="jRead" href="/reader" target="_blank" rel="noopener"
+         style="display:none" title="打开书架，直接看刚汉化的章节">去书架看 →</a>
       <button class="btn sm" id="btnStop" onclick="stopJob()">停止</button>
     </div>
     <div class="prog" id="jProg"><i></i></div>
@@ -537,6 +583,27 @@ async function checkHealth(manual) {
     }
     setLight('ltFont', d.fonts_ok, d.fonts_ok ? '字体就绪' : '缺中文字体');
     $('ltFont').title = d.font || '';
+    // GPU：有卡且真的在用才亮绿；有卡但没启用是黄灯（比红灯准确 —— 不是故障，是没配好）
+    const g = d.gpu || {};
+    const gpuShort = g.active
+      ? (g.backend === 'mps' ? 'GPU(MPS)' : 'GPU')
+      : (g.present ? 'GPU 未启用' : 'CPU');
+    setLight('ltGpu', g.active ? true : null, gpuShort);
+    $('ltGpu').classList.toggle('warn', !!g.present && !g.active);
+    $('ltGpu').title = (g.summary || '') + (g.hint ? '\n' + g.hint : '');
+    // 大模型灯：只在选了大模型引擎时显示
+    const ll = d.llm || {};
+    if ($('optEngine').value === 'llm') {
+      $('ltLlm').style.display = '';
+      // 健康检查只认环境变量；界面上填了地址/模型也算「配置过」，
+      // 否则用户明明填好了却看到一个「未配置」的红灯，很误导
+      if (ll.ok) setLight('ltLlm', true, '大模型就绪');
+      else if (llmFormFilled()) setLight('ltLlm', null, '大模型（界面已填）');
+      else setLight('ltLlm', false, '大模型未配置');
+      $('ltLlm').title = (ll.detail || '') + '\n点「测试连接」可真连一次';
+    } else {
+      $('ltLlm').style.display = 'none';
+    }
     $('outPath').textContent = '产物：' + (d.out_dir || 'outputs');
     $('outPath').title = '服务端产物目录（相对程序目录）';
     if (manual) toast(d.ocr.ok ? 'OCR 正常' : 'OCR 未就绪：' + d.ocr.detail, 3000);
@@ -910,6 +977,99 @@ function updateCount() {
 function onEngineChange() {
   const v = $('optEngine').value;
   $('optLocalUrl').disabled = !(v === 'local');
+  document.querySelectorAll('.llm').forEach(el => {
+    el.style.display = (v === 'llm') ? '' : 'none';
+  });
+  refreshLlmLight(v === 'llm');
+  saveLlmLocal();
+}
+
+// 服务商预设由后端 /api/system 给，前端不硬编码地址 —— 换模型只改一处
+let LLM_PRESETS = [];
+function fillLlmPresets() {
+  const sel = $('optLlmProvider');
+  if (!sel || !LLM_PRESETS.length) return;
+  sel.innerHTML = '<option value="">— 选择服务商（或下面手填）—</option>' +
+    LLM_PRESETS.map(p => '<option value="' + esc(p.key) + '">' +
+      esc(p.label) + (p.local ? '（本机）' : '') + '</option>').join('');
+}
+function onLlmProvider() {
+  const key = $('optLlmProvider').value;
+  const p = LLM_PRESETS.find(x => x.key === key);
+  if (!p) return;
+  if (p.base) $('optLlmBase').value = p.base;
+  if (p.model) $('optLlmModel').value = p.model;
+  $('llmHint').textContent = p.note || '';
+  if (p.keys_url) $('llmHint').innerHTML = esc(p.note || '') +
+    ' · <a href="' + esc(p.keys_url) + '" target="_blank" rel="noopener">申请 Key</a>';
+  if (p.local) $('optLlmKey').placeholder = '本机模型不用填 Key';
+  else $('optLlmKey').placeholder = 'sk-…';
+  saveLlmLocal();
+  refreshLlmLight($('optEngine').value === 'llm');
+  $('optLlmKey').focus();
+}
+
+function refreshLlmLight(show) {
+  const el = $('ltLlm');
+  if (!el) return;
+  el.style.display = show ? '' : 'none';
+  if (show) setLight('ltLlm', null, llmFormFilled() ? '大模型（界面已填）' : '大模型未配置');
+}
+
+function llmFormFilled() {
+  return !!($('optLlmBase').value.trim() && $('optLlmModel').value.trim());
+}
+
+function saveLlmLocal() {
+  try {
+    localStorage.setItem('manga.llm', JSON.stringify({
+      provider: $('optLlmProvider').value, base: $('optLlmBase').value,
+      model: $('optLlmModel').value, glossary: $('optLlmGlossary').value,
+      batch: $('optLlmBatch').value, ctx: $('optLlmCtx').value, temp: $('optLlmTemp').value,
+    }));
+  } catch (e) {}
+}
+function loadLlmLocal() {
+  try {
+    const d = JSON.parse(localStorage.getItem('manga.llm') || '{}');
+    if (d.provider) $('optLlmProvider').value = d.provider;
+    if (d.base) $('optLlmBase').value = d.base;
+    if (d.model) $('optLlmModel').value = d.model;
+    if (d.glossary) $('optLlmGlossary').value = d.glossary;
+    if (d.batch) $('optLlmBatch').value = d.batch;
+    if (d.ctx != null) $('optLlmCtx').value = d.ctx;
+    if (d.temp != null) $('optLlmTemp').value = d.temp;
+  } catch (e) {}
+}
+
+async function testLlm() {
+  const st = $('llmStatus');
+  st.style.color = 'var(--ink3)';
+  st.textContent = '连接中…';
+  try {
+    const r = await fetch('/api/llm/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: $('optLlmProvider').value, base: $('optLlmBase').value.trim(),
+        model: $('optLlmModel').value.trim(), key: $('optLlmKey').value.trim(),
+        temperature: +$('optLlmTemp').value || 0.3,
+      }),
+    });
+    const d = await r.json();
+    if (d.ok) {
+      st.style.color = 'var(--ok)';
+      setLight('ltLlm', true, '大模型可用');
+      st.textContent = '✓ 连通（' + d.ms + 'ms）· ' + (d.reply || '') +
+        (d.models && d.models.length ? ' · 可用模型 ' + d.models.length + ' 个' : '');
+      toast('大模型连接正常', 2500);
+    } else {
+      st.style.color = 'var(--bad)';
+      st.textContent = '× ' + (d.detail || '连接失败');
+    }
+  } catch (e) {
+    st.style.color = 'var(--bad)';
+    st.textContent = '× ' + e.message;
+  }
 }
 
 function collectOpts() {
@@ -926,6 +1086,14 @@ function collectOpts() {
     merge: $('optMerge').checked,
     keep_images: $('optKeep').checked,
     overwrite: $('optOver').checked,
+    llm_provider: $('optLlmProvider').value,
+    llm_base: $('optLlmBase').value.trim(),
+    llm_model: $('optLlmModel').value.trim(),
+    llm_key: $('optLlmKey').value.trim(),
+    llm_glossary: $('optLlmGlossary').value.trim(),
+    llm_batch: +$('optLlmBatch').value || 24,
+    llm_context: +$('optLlmCtx').value || 0,
+    llm_temperature: +$('optLlmTemp').value || 0.3,
   };
 }
 
@@ -933,6 +1101,19 @@ function collectOpts() {
 async function startJob() {
   if (!state.manga || !state.sel.size) return;
   const opts = collectOpts();
+  if (opts.engine === 'llm') {
+    const local = /127\.0\.0\.1|localhost|192\.168\.|10\./.test(opts.llm_base || '');
+    if (!opts.llm_base || !opts.llm_model) {
+      toast('大模型还没配好：先选服务商或填接口地址 + 模型', 3500);
+      $('setBox').open = true;
+      return;
+    }
+    if (!opts.llm_key && !local) {
+      toast('大模型需要 API Key（本机 Ollama/vLLM 可留空）', 3500);
+      $('setBox').open = true;
+      return;
+    }
+  }
   if (opts.engine === 'local' && !opts.local_url) {
     const h = await apiJson(await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim())));
     opts.local_url = h.ocr.url;
@@ -981,6 +1162,7 @@ async function poll() {
     const badge = $('jBadge');
     badge.className = 'badge ' + d.status;
     badge.textContent = ({ queued: '排队', running: '进行中', done: '完成', failed: '失败', stopped: '已停止' })[d.status] || d.status;
+    $('jRead').style.display = (d.status === 'done' || d.status === 'stopped') ? '' : 'none';
 
     $('jStage').textContent = d.stage
       ? `${d.stage} ${d.total ? d.done + ' / ' + d.total : ''}`
@@ -1104,6 +1286,14 @@ document.addEventListener('keydown', e => {
   await checkHealth(false);
   const h = await (await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim()))).json();
   $('optLocalUrl').value = h.ocr.url;
+  // 大模型服务商预设 + 上次填过的配置（Key 不落盘，重开页面要重新填）
+  try {
+    const sys = await (await fetch('/api/system')).json();
+    LLM_PRESETS = sys.presets || [];
+    fillLlmPresets();
+    loadLlmLocal();
+    onEngineChange();
+  } catch (e) {}
   setInterval(() => checkHealth(false), 30000);
 })();
 </script>
