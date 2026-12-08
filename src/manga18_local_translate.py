@@ -104,38 +104,58 @@ def _url_candidates(rel: str) -> List[str]:
 
 
 def _download_one(rel: str, log) -> Path:
-    """下载单个模型文件（多源回退 + 断点续传 + 大小校验）。"""
+    """下载单个模型文件（多源回退 + HTTP Range 断点续传 + 大小校验）。
+
+    断点续传：已下载的字节留在 `.part` 里，重跑时带 `Range: bytes=N-` 只补剩余，
+    断网/取消后不会从头再来。换源时保留 `.part`（同一文件各镜像字节一致）。
+    """
     dst = MODEL_DIR / rel
     tmp = dst.with_suffix(dst.suffix + ".part")
     # 已有非空文件就跳过（二次运行、换版本都不重下）
-    if dst.is_file() and dst.stat().st_size > 0:
+    if dst.is_file() and dst.stat().st_size >= MIN_BYTES.get(rel, 1024):
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
+    min_bytes = MIN_BYTES.get(rel, 1024)
     errors: List[str] = []
     for src_url in _url_candidates(rel):
         for attempt in range(1, 3):
+            done = tmp.stat().st_size if tmp.is_file() else 0
+            # 记录续传起点：从已下载字节继续，而不是覆盖
+            mode = "ab" if done > 0 else "wb"
+            headers = {"User-Agent": "manga18/1.0"}
+            if done > 0:
+                headers["Range"] = f"bytes={done}-"
+                log(f"  · 续传 {rel}：已有 {done/1024/1024:.1f} MB，从断点继续")
             try:
-                req = urllib.request.Request(src_url, headers={"User-Agent": "manga18/1.0"})
-                with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as fh:
+                req = urllib.request.Request(src_url, headers=headers)
+                with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, mode) as fh:
+                    code = getattr(resp, "status", 200)
+                    # 服务端忽略 Range 返回 200：它从 0 重发，必须从头写，否则文件错乱
+                    if code == 200 and done > 0:
+                        fh.seek(0)
+                        fh.truncate()
+                        done = 0
                     while True:
                         chunk = resp.read(1 << 18)
                         if not chunk:
                             break
                         fh.write(chunk)
-                min_bytes = MIN_BYTES.get(rel, 1024)
-                if tmp.stat().st_size < min_bytes:
+                size = tmp.stat().st_size
+                if size < min_bytes:
                     errors.append(
                         f"{src_url.split('/')[2]} 第{attempt}次：文件过小"
-                        f"({tmp.stat().st_size}B < {min_bytes}B)")
+                        f"({size}B < {min_bytes}B)")
                     continue
                 tmp.replace(dst)
-                log(f"  · 下载 {rel} ({dst.stat().st_size/1024/1024:.0f} MB)")
+                log(f"  · 下载 {rel} ({size/1024/1024:.1f} MB)")
                 return dst
             except (urllib.error.URLError, OSError, TimeoutError) as e:
+                # 网络中断：.part 保留，下次从这里续
                 errors.append(f"{src_url.split('/')[2]} 第{attempt}次：{type(e).__name__}: {e}")
-    tmp.unlink(missing_ok=True)
+    # 注意：这里不删 .part —— 即使全部源失败，也要保留已下载字节供下次续传
     raise TranslateError(
-        f"下载离线翻译模型 {rel} 失败（已试国内镜像）：\n  " + "\n  ".join(errors))
+        f"下载离线翻译模型 {rel} 失败（已试国内镜像，进度保留在 .part，下次续传）：\n  "
+        + "\n  ".join(errors))
 
 
 def ensure_models(log=None) -> bool:

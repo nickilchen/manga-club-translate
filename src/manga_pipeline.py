@@ -186,6 +186,7 @@ class ChapterOutcome:
     blocks: int = 0
     downloaded: int = 0
     skipped_pages: int = 0
+    from_cache: bool = False       # 成品已存在、整话跳过（断点续传）
     error: str = ""
     cbz: Optional[Path] = None
     seconds: float = 0.0
@@ -201,6 +202,7 @@ class ChapterOutcome:
             "pages": self.pages,
             "blocks": self.blocks,
             "downloaded": self.downloaded,
+            "from_cache": self.from_cache,
             "error": self.error,
             "cbz": str(self.cbz) if self.cbz else "",
             "seconds": round(self.seconds, 1),
@@ -237,6 +239,9 @@ class PipelineReport:
     def summary(self) -> str:
         bits = [f"{len(self.ok_chapters)}/{len(self.outcomes)} 话成功",
                 f"{self.pages} 页", f"{self.blocks} 条译文"]
+        cached = sum(1 for o in self.outcomes if o.from_cache)
+        if cached:
+            bits.append(f"跳过 {cached} 话（成品已存在）")
         if self.merged_cbz:
             bits.append(f"合集：{self.merged_cbz.name}")
         if self.failed_chapters:
@@ -487,6 +492,15 @@ class Pipeline:
             folder = root / core.safe_name(ch.folder_name)
 
             self.log(f"—— ({i}/{len(chapters)}) {ch.label} ——")
+
+            # 0) 断点跳过：成品 CBZ 已在，且不是强制重做 → 整话跳过（下载/翻译/打包都不重来）
+            if not o.overwrite:
+                done_cbz = done_dir / (core.safe_name(ch.folder_name) + ".cbz")
+                if o.pack_cbz and done_cbz.is_file() and done_cbz.stat().st_size > 0:
+                    out.cbz = done_cbz
+                    out.from_cache = True
+                    self.log(f"  ✓ 成品已存在，跳过（{done_cbz.name}）· 如需重做勾选“重新处理”")
+                    continue
 
             # 1) 下载：没下过才下（断点续传交给下载器，它自己会跳过已有页）
             if o.overwrite or not core._has_images(folder):

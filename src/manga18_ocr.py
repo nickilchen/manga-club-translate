@@ -290,8 +290,19 @@ def ensure_rec_model(lang: str) -> Path:
     urls = _model_url_candidates(url)
     for source_url in urls:
         for attempt in range(1, 3):  # 每个源最多 2 次
+            # HTTP Range 断点续传：从 .part 已下载字节继续，断网不重头
+            done = tmp.stat().st_size if tmp.is_file() else 0
+            mode = "ab" if done > 0 else "wb"
+            headers = {"User-Agent": "manga18/1.0"}
+            if done > 0:
+                headers["Range"] = f"bytes={done}-"
             try:
-                with urllib.request.urlopen(source_url, timeout=120) as resp, open(tmp, "wb") as fh:
+                req = urllib.request.Request(source_url, headers=headers)
+                with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, mode) as fh:
+                    code = getattr(resp, "status", 200)
+                    if code == 200 and done > 0:  # 服务端不支持 Range，从 0 重发
+                        fh.seek(0)
+                        fh.truncate()
                     while True:
                         chunk = resp.read(1 << 16)
                         if not chunk:
@@ -300,14 +311,18 @@ def ensure_rec_model(lang: str) -> Path:
                 got = hashlib.sha256(tmp.read_bytes()).hexdigest()
                 if got != sha:
                     errors.append(f"{source_url.split('/')[2]} 第 {attempt} 次：校验不符（拿到 {got[:12]}…）")
+                    # 校验不符：字节可能来自不同版本，删掉 .part 从头下
+                    tmp.unlink(missing_ok=True)
                     continue
                 tmp.replace(dst)
                 return dst
             except (urllib.error.URLError, OSError, TimeoutError) as e:  # noqa: PERF203
+                # 网络中断：.part 保留，下次从这里续
                 errors.append(f"{source_url.split('/')[2]} 第 {attempt} 次：{type(e).__name__}: {e}")
-    tmp.unlink(missing_ok=True)
+    # 保留 .part 供下次续传（校验不符的分支已自行删除）
     raise OcrError(
-        f"下载 {lang} 识别模型失败（已依次尝试国内镜像）：\n  " + "\n  ".join(errors) +
+        f"下载 {lang} 识别模型失败（已依次尝试国内镜像，进度保留在 .part，下次续传）：\n  "
+        + "\n  ".join(errors) +
         f"\n可以手动下载后放到 {MODEL_DIR}：\n  {url}")
 
 

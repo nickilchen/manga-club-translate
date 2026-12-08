@@ -1630,11 +1630,15 @@ class TranslateCache:
         v = self.data.get(k)
         return v if isinstance(v, dict) else None
 
-    def put(self, k: str, lang: str, blocks: Sequence[Block], size: Tuple[int, int]) -> None:
+    def put(self, k: str, lang: str, blocks: Sequence[Block], size: Tuple[int, int],
+            sync: bool = False) -> None:
         w, h = size
         self.data[k] = {"lang": lang,
                         "blocks": [b.as_dict(w, h) for b in blocks]}
         self.dirty = True
+        # sync=True：每页翻完立刻落盘（断点续传），中途停止/崩溃也不丢已翻的页
+        if sync:
+            self.flush()
 
     def flush(self) -> None:
         if not self.dirty:
@@ -2594,7 +2598,9 @@ class Translator:
                     res.from_cache = True
                 else:
                     res.lang, res.blocks, res.slices = self._ask_page(path, opt)
-                    cache.put(key, res.lang, res.blocks, _image_size(data))
+                    # 立即落盘：每翻完一页就写缓存，中途停止/崩溃下次可续，不整话重来
+                    with lock:
+                        cache.put(key, res.lang, res.blocks, _image_size(data), sync=True)
 
                 if opt.want_overlay:
                     svc = self._svc_img.pop(path, None) if opt.service_render else None
