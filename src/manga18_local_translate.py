@@ -103,16 +103,21 @@ def _url_candidates(rel: str) -> List[str]:
     return out
 
 
-def _download_one(rel: str, log) -> Path:
+def _download_one(rel: str, log, on_bytes=None) -> Path:
     """下载单个模型文件（多源回退 + HTTP Range 断点续传 + 大小校验）。
 
     断点续传：已下载的字节留在 `.part` 里，重跑时带 `Range: bytes=N-` 只补剩余，
     断网/取消后不会从头再来。换源时保留 `.part`（同一文件各镜像字节一致）。
+
+    on_bytes(done, total)：字节级进度回调，total 为 0 表示服务端没给总长。
     """
     dst = MODEL_DIR / rel
     tmp = dst.with_suffix(dst.suffix + ".part")
     # 已有非空文件就跳过（二次运行、换版本都不重下）
     if dst.is_file() and dst.stat().st_size >= MIN_BYTES.get(rel, 1024):
+        if on_bytes:
+            n = dst.stat().st_size
+            on_bytes(n, n)
         return dst
     dst.parent.mkdir(parents=True, exist_ok=True)
     min_bytes = MIN_BYTES.get(rel, 1024)
@@ -135,11 +140,29 @@ def _download_one(rel: str, log) -> Path:
                         fh.seek(0)
                         fh.truncate()
                         done = 0
+                    # 总长：206 用 Content-Range 的 total，200 用 Content-Length
+                    total = 0
+                    crange = resp.headers.get("Content-Range") or ""
+                    if "/" in crange:
+                        try:
+                            total = int(crange.rsplit("/", 1)[1])
+                        except ValueError:
+                            total = 0
+                    if not total:
+                        try:
+                            total = done + int(resp.headers.get("Content-Length") or 0)
+                        except ValueError:
+                            total = 0
+                    if on_bytes:
+                        on_bytes(done, total)
                     while True:
                         chunk = resp.read(1 << 18)
                         if not chunk:
                             break
                         fh.write(chunk)
+                        done += len(chunk)
+                        if on_bytes:
+                            on_bytes(done, total)
                 size = tmp.stat().st_size
                 if size < min_bytes:
                     errors.append(
@@ -158,12 +181,29 @@ def _download_one(rel: str, log) -> Path:
         + "\n  ".join(errors))
 
 
-def ensure_models(log=None) -> bool:
-    """确保所有翻译模型就位。失败返回 False，不抛异常（交给调用方降级）。"""
+def ensure_models(log=None, on_progress=None) -> bool:
+    """确保所有翻译模型就位。失败返回 False，不抛异常（交给调用方降级）。
+
+    on_progress(done_bytes, total_bytes, index, count, rel)：整体进度（跨文件汇总）。
+    """
     log = log or (lambda m: None)
+    # 各文件真实大小（探测自 ModelScope，用于跨文件汇总总量）
+    sizes = {"config.json": 873, "tokenizer.json": 17_331_224,
+             "sentencepiece.bpe.model": 4_852_054,
+             "onnx/encoder_model_quantized.onnx": 419_120_483,
+             "onnx/decoder_model_quantized.onnx": 470_533_055}
+    grand_total = sum(sizes.get(f, 0) for f in FILES)
     try:
-        for rel in FILES:
-            _download_one(rel, log)
+        for i, rel in enumerate(FILES, 1):
+            base = sum(sizes.get(f, 0) for f in FILES[:i - 1])
+
+            def _cb(done, total, _rel=rel, _i=i, _base=base):
+                if on_progress:
+                    # 单文件 total 未知时用预估大小兜底，保证进度条不倒退
+                    t = total or sizes.get(_rel, 0)
+                    on_progress(_base + done, grand_total, _i, len(FILES), _rel)
+
+            _download_one(rel, log, on_bytes=_cb)
         return True
     except TranslateError as e:
         log(f"  ! 离线翻译模型准备失败：{str(e).splitlines()[0]}")

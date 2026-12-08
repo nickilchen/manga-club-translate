@@ -602,6 +602,146 @@ def index():
     return HTMLResponse(f.read_text(encoding="utf-8"))
 
 
+# --------------------------------------------------------------------------
+# 模型管理：列清单 / 选择性下载 / 查进度
+# --------------------------------------------------------------------------
+# 模型清单（id -> 中文名、说明、预估大小、归属模块）。前端据此渲染勾选项。
+MODEL_CATALOG: List[Dict[str, Any]] = [
+    {"id": "nllb", "name": "离线翻译模型（NLLB-200）",
+     "desc": "英/日/韩 → 中文，本机翻译不联网。约 871 MB，首次翻译必需。",
+     "size": 871_000_000, "kind": "translate", "files": 5},
+    {"id": "ocr_korean", "name": "韩文识别模型（PP-OCRv4）",
+     "desc": "识别韩文漫画文字。约 23 MB，翻韩漫时需要。",
+     "size": 24_067_780, "kind": "ocr", "lang": "korean"},
+    {"id": "ocr_japan", "name": "日文识别模型（PP-OCRv4）",
+     "desc": "识别日文漫画文字。约 9.3 MB，翻日漫时需要。",
+     "size": 9_753_335, "kind": "ocr", "lang": "japan"},
+    {"id": "ocr_latin", "name": "拉丁字母识别模型（PP-OCRv3）",
+     "desc": "识别英/法/德/西等拉丁字母漫画文字。中英已内置，此项可选。",
+     "size": 8_000_000, "kind": "ocr", "lang": "latin"},
+]
+
+# 下载任务状态（单任务：同一时刻只允许一个下载，避免多线程抢同一个 .part）
+MODEL_DL: Dict[str, Any] = {
+    "running": False, "done": False, "error": "", "current": "",
+    "done_bytes": 0, "total_bytes": 0, "index": 0, "count": 0,
+    "log": [], "ids": [],
+}
+MODEL_DL_LOCK = threading.Lock()
+
+
+def _model_state(mid: str) -> Dict[str, Any]:
+    """单个模型是否已就绪 + 已占字节。"""
+    try:
+        if mid == "nllb":
+            import manga18_local_translate as lt
+            files = [(lt.MODEL_DIR / rel) for rel in lt.FILES]
+            got = sum(f.stat().st_size for f in files if f.is_file())
+            return {"ready": lt.models_ready(), "bytes": got}
+        import manga18_ocr as mo
+        cat = next((m for m in MODEL_CATALOG if m["id"] == mid), None)
+        if not cat:
+            return {"ready": False, "bytes": 0}
+        p = mo.MODEL_DIR / Path(mo.REC_MODELS[cat["lang"]][0]).name
+        return {"ready": p.is_file() and p.stat().st_size > 0,
+                "bytes": p.stat().st_size if p.is_file() else 0}
+    except Exception:  # noqa: BLE001
+        return {"ready": False, "bytes": 0}
+
+
+@app.get("/api/models")
+def api_models():
+    """模型清单：中文名、说明、大小、是否已下载。"""
+    items = []
+    for m in MODEL_CATALOG:
+        st = _model_state(m["id"])
+        items.append({**m, "ready": st["ready"], "bytes": st["bytes"]})
+    with MODEL_DL_LOCK:
+        dl = {k: (list(v) if isinstance(v, list) else v) for k, v in MODEL_DL.items()}
+    return {"items": items, "download": dl,
+            "engine": DEFAULT_ENGINE,
+            "model_dir": str(_model_dir_hint())}
+
+
+def _model_dir_hint() -> Path:
+    try:
+        import manga18_local_translate as lt
+        return lt.MODEL_DIR.parent
+    except Exception:  # noqa: BLE001
+        return HERE / "models"
+
+
+def _model_worker(ids: List[str]) -> None:
+    """后台顺序下载选中的模型。"""
+    import manga18_local_translate as lt
+    import manga18_ocr as mo
+
+    def log(msg: str) -> None:
+        with MODEL_DL_LOCK:
+            MODEL_DL["log"].append(msg)
+            MODEL_DL["log"] = MODEL_DL["log"][-200:]
+
+    try:
+        for i, mid in enumerate(ids, 1):
+            with MODEL_DL_LOCK:
+                MODEL_DL.update(current=mid, index=i, count=len(ids),
+                                done_bytes=0, total_bytes=0)
+            cat = next((m for m in MODEL_CATALOG if m["id"] == mid), None)
+            if not cat:
+                continue
+            log(f"[{i}/{len(ids)}] {cat['name']}")
+
+            def prog(done: int, total: int, _mid=mid) -> None:
+                with MODEL_DL_LOCK:
+                    MODEL_DL["done_bytes"] = done
+                    MODEL_DL["total_bytes"] = total
+
+            if mid == "nllb":
+                ok = lt.ensure_models(log=log, on_progress=prog)
+                if not ok:
+                    raise RuntimeError("离线翻译模型下载失败（详见日志）")
+            else:
+                mo.ensure_rec_model(cat["lang"], on_bytes=prog)
+                log(f"  · {cat['name']} 就绪")
+        with MODEL_DL_LOCK:
+            MODEL_DL.update(running=False, done=True, current="")
+        log("全部完成")
+    except Exception as e:  # noqa: BLE001
+        with MODEL_DL_LOCK:
+            MODEL_DL.update(running=False, done=True, error=f"{type(e).__name__}: {e}")
+        log(f"× 失败：{e}")
+    finally:
+        with MODEL_DL_LOCK:
+            MODEL_DL["running"] = False
+
+
+@app.post("/api/models/download")
+async def api_models_download(payload: dict):
+    """启动模型下载。payload: {"ids": ["nllb", ...]} 或 {"all": true}。"""
+    with MODEL_DL_LOCK:
+        if MODEL_DL["running"]:
+            raise HTTPException(409, "已有下载任务在进行，请等它结束")
+        if payload.get("all"):
+            ids = [m["id"] for m in MODEL_CATALOG if not _model_state(m["id"])["ready"]]
+        else:
+            ids = [str(x) for x in (payload.get("ids") or [])]
+        if not ids:
+            raise HTTPException(400, "没有需要下载的模型（可能都已就绪）")
+        MODEL_DL.update(running=True, done=False, error="", current="",
+                        done_bytes=0, total_bytes=0, index=0, count=len(ids),
+                        log=[], ids=list(ids))
+    threading.Thread(target=_model_worker, args=(ids,), daemon=True,
+                     name="model-dl").start()
+    return {"ok": True, "ids": ids}
+
+
+@app.get("/api/models/progress")
+def api_models_progress():
+    with MODEL_DL_LOCK:
+        dl = {k: (list(v) if isinstance(v, list) else v) for k, v in MODEL_DL.items()}
+    return {"download": dl}
+
+
 def main() -> int:
     import argparse
     import uvicorn

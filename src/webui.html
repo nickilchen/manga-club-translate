@@ -162,6 +162,39 @@
     border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite}
   @keyframes sp{to{transform:rotate(360deg)}}
 
+  /* ---------- 模型下载 ---------- */
+  #modelModal{align-items:center;justify-content:center;padding:20px}
+  .mcard{background:var(--card);border-radius:12px;width:min(620px,100%);
+    max-height:86vh;display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:0 20px 60px rgba(0,0,0,.3)}
+  .mhead{display:flex;align-items:center;padding:13px 16px;border-bottom:1px solid var(--line2);
+    font-size:14px;color:var(--ink)}
+  .mintro{padding:11px 16px;font-size:12.5px;line-height:1.7;color:var(--ink2);
+    background:#f8fafc;border-bottom:1px solid var(--line2)}
+  .mintro b{color:var(--ink)}
+  .mlist{overflow:auto;flex:1;min-height:80px}
+  .mrow{display:flex;gap:11px;padding:12px 16px;border-bottom:1px solid var(--line2);cursor:pointer}
+  .mrow:last-child{border-bottom:0}
+  .mrow:hover{background:#fafbfc}
+  .mrow input[type=checkbox]{margin-top:3px;width:15px;height:15px;flex:none;accent-color:var(--accent)}
+  .mrow .info{flex:1;min-width:0}
+  .mrow .nm{font-size:13px;color:var(--ink);font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mrow .ds{font-size:12px;color:var(--ink3);margin-top:3px;line-height:1.6}
+  .mrow .sz{font-size:11.5px;color:var(--ink3);margin-top:4px;font-family:ui-monospace,Menlo,Consolas,monospace}
+  .mtag{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}
+  .mtag.ok{background:#e7f7ee;color:var(--ok)}
+  .mtag.miss{background:#fff4e0;color:var(--warn)}
+  .mbar{display:flex;align-items:center;gap:8px;padding:10px 16px;
+    border-top:1px solid var(--line2);flex-wrap:wrap;background:#fff}
+  .mbar .count{font-size:12px;color:var(--ink3)}
+  .mprog{padding:0 16px 10px}
+  .mprog .prog{margin:0}
+  .mprogText{font-size:11.5px;color:var(--ink3);margin-top:6px;
+    font-family:ui-monospace,Menlo,Consolas,monospace}
+  .mlog{margin:0 16px 14px;background:#1c2128;color:#cdd6e0;border-radius:8px;
+    padding:10px 12px;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;
+    max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+
   /* ---------- 列表翻页 ---------- */
   .browsebar{display:flex;align-items:center;gap:8px;padding:8px 12px;
     border-top:1px solid var(--line2);flex-wrap:wrap}
@@ -226,6 +259,7 @@
     <div class="light" id="ltSite"><i></i><span>站点</span></div>
     <div class="light" id="ltFont"><i></i><span>字体</span></div>
     <span class="path" id="outPath"></span>
+    <button class="btn sm" onclick="openModels()" title="下载离线翻译 / 多语种识别模型">模型下载</button>
     <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
   </div>
 </div>
@@ -377,6 +411,36 @@
 
 <div class="toast" id="toast"></div>
 
+<!-- 模型下载 -->
+<div class="modal" id="modelModal" style="background:rgba(15,18,22,.55)">
+  <div class="mcard">
+    <div class="mhead">
+      <b>模型下载</b>
+      <span class="sp" style="flex:1"></span>
+      <button class="btn sm" onclick="closeModels()">关闭</button>
+    </div>
+    <div class="mintro">
+      模型只需下载<b>一次</b>，之后完全离线可用，升级/重装 exe 不会丢。
+      全部走 <b>ModelScope 国内源</b>，支持<b>断点续传</b>（中途断网/关程序，下次从断点继续）。
+      <span id="mDirHint"></span>
+    </div>
+    <div class="mlist" id="mList"><div class="empty">加载中…</div></div>
+    <div class="mbar">
+      <button class="btn sm" onclick="selAllModels(true)">全选</button>
+      <button class="btn sm" onclick="selAllModels(false)">清空</button>
+      <span class="sp" style="flex:1"></span>
+      <span class="count" id="mSelInfo">已选 0 项</span>
+      <button class="btn sm" onclick="downloadModels('all')" id="mBtnAll">一键下载全部缺失</button>
+      <button class="btn primary sm" onclick="downloadModels('sel')" id="mBtnSel">下载选中</button>
+    </div>
+    <div class="mprog" id="mProgWrap" style="display:none">
+      <div class="prog"><i id="mProgBar"></i></div>
+      <div class="mprogText" id="mProgText"></div>
+    </div>
+    <div class="mlog" id="mLog" style="display:none"></div>
+  </div>
+</div>
+
 <script>
 const $ = id => document.getElementById(id);
 const state = {
@@ -486,6 +550,141 @@ function setLight(id, ok, text) {
   if (ok === true) el.classList.add('ok');
   else if (ok === false) el.classList.add('bad');
   el.querySelector('span').textContent = text;
+}
+
+/* ---------------- 模型下载 ---------------- */
+const mstate = { items: [], sel: new Set(), timer: null, downloading: false };
+
+async function openModels() {
+  $('modelModal').classList.add('on');
+  $('mList').innerHTML = '<div class="empty"><span class="spin"></span> 读取模型清单…</div>';
+  try {
+    const d = await apiJson(await fetch('/api/models'));
+    mstate.items = d.items || [];
+    $('mDirHint').textContent = d.model_dir ? ' 存放位置：' + d.model_dir : '';
+    renderModels();
+    if (d.download && d.download.running) {
+      mstate.downloading = true;
+      startModelPoll();
+    } else if (d.download && d.download.log && d.download.log.length) {
+      showModelLog(d.download.log);
+      if (d.download.error) toast('上次下载失败：' + d.download.error, 4000);
+    }
+  } catch (e) {
+    $('mList').innerHTML = '<div class="empty">读取失败：' + esc(e.message) + '</div>';
+  }
+}
+function closeModels() {
+  $('modelModal').classList.remove('on');
+  if (mstate.timer) { clearInterval(mstate.timer); mstate.timer = null; }
+}
+function fmtMB(n) {
+  if (!n) return '';
+  if (n >= 1 << 30) return (n / (1 << 30)).toFixed(2) + ' GB';
+  return (n / (1 << 20)).toFixed(1) + ' MB';
+}
+function renderModels() {
+  const box = $('mList');
+  if (!mstate.items.length) { box.innerHTML = '<div class="empty">没有可下载的模型</div>'; return; }
+  box.innerHTML = mstate.items.map(m => {
+    const tag = m.ready
+      ? '<span class="mtag ok">已就绪</span>'
+      : '<span class="mtag miss">未下载</span>';
+    const dis = m.ready ? 'disabled' : '';
+    const checked = mstate.sel.has(m.id) ? 'checked' : '';
+    return `<label class="mrow" for="mchk_${m.id}">
+      <input type="checkbox" id="mchk_${m.id}" data-mid="${m.id}" ${checked} ${dis}
+             onchange="toggleModel('${m.id}',this.checked)">
+      <div class="info">
+        <div class="nm">${esc(m.name)} ${tag}</div>
+        <div class="ds">${esc(m.desc || '')}</div>
+        <div class="sz">大小约 ${fmtMB(m.size)}${m.ready && m.bytes ? ' · 已下载 ' + fmtMB(m.bytes) : ''}</div>
+      </div>
+    </label>`;
+  }).join('');
+  updateModelSel();
+}
+function toggleModel(id, on) {
+  if (on) mstate.sel.add(id); else mstate.sel.delete(id);
+  updateModelSel();
+}
+function selAllModels(on) {
+  mstate.sel.clear();
+  if (on) mstate.items.forEach(m => { if (!m.ready) mstate.sel.add(m.id); });
+  document.querySelectorAll('#mList input[data-mid]').forEach(c => {
+    if (!c.disabled) c.checked = on;
+  });
+  updateModelSel();
+}
+function updateModelSel() {
+  $('mSelInfo').textContent = '已选 ' + mstate.sel.size + ' 项';
+  const miss = mstate.items.filter(m => !m.ready).length;
+  $('mBtnAll').disabled = mstate.downloading || miss === 0;
+  $('mBtnAll').textContent = miss ? `一键下载全部缺失（${miss}）` : '全部已就绪';
+  $('mBtnSel').disabled = mstate.downloading || mstate.sel.size === 0;
+}
+async function downloadModels(which) {
+  if (mstate.downloading) { toast('正在下载中…', 1500); return; }
+  const body = which === 'all' ? { all: true } : { ids: Array.from(mstate.sel) };
+  if (which === 'sel' && !body.ids.length) { toast('先勾选要下载的模型', 1500); return; }
+  try {
+    const r = await fetch('/api/models/download', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const d = await apiJson(r);
+    mstate.downloading = true;
+    $('mProgWrap').style.display = '';
+    $('mLog').style.display = '';
+    $('mLog').textContent = '开始下载 ' + d.ids.length + ' 个模型…';
+    toast('开始下载 ' + d.ids.length + ' 个模型', 2000);
+    startModelPoll();
+  } catch (e) {
+    toast('启动失败：' + e.message, 3000);
+  }
+}
+function startModelPoll() {
+  if (mstate.timer) clearInterval(mstate.timer);
+  const tick = async () => {
+    try {
+      const d = await apiJson(await fetch('/api/models/progress'));
+      const dl = d.download || {};
+      if (dl.log && dl.log.length) showModelLog(dl.log);
+      if (dl.total_bytes > 0) {
+        const pct = Math.min(100, dl.done_bytes / dl.total_bytes * 100);
+        $('mProgBar').style.width = pct.toFixed(1) + '%';
+        $('mProgWrap').style.display = '';
+        $('mProgText').textContent =
+          `${dl.index}/${dl.count} · ${fmtMB(dl.done_bytes)} / ${fmtMB(dl.total_bytes)} · ${pct.toFixed(0)}%`;
+      } else if (dl.running) {
+        $('mProgBar').style.width = '35%';
+        $('mProgText').textContent = `${dl.index}/${dl.count} 连接中…`;
+        $('mProgWrap').style.display = '';
+      }
+      if (!dl.running) {
+        mstate.downloading = false;
+        if (mstate.timer) { clearInterval(mstate.timer); mstate.timer = null; }
+        if (dl.error) toast('下载失败：' + dl.error, 5000);
+        else toast('模型下载完成', 2500);
+        // 刷新清单与状态灯
+        try {
+          const r = await apiJson(await fetch('/api/models'));
+          mstate.items = r.items || [];
+          mstate.sel.clear();
+          renderModels();
+        } catch (_) {}
+        checkHealth(false);
+      }
+    } catch (_) { /* 网络抖动忽略，下轮再试 */ }
+  };
+  tick();
+  mstate.timer = setInterval(tick, 900);
+}
+function showModelLog(lines) {
+  const el = $('mLog');
+  el.style.display = '';
+  el.textContent = lines.join('\n');
+  el.scrollTop = el.scrollHeight;
 }
 
 /* ---------------- 选漫画 ---------------- */

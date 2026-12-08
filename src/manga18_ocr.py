@@ -273,8 +273,11 @@ def _model_url_candidates(url: str) -> List[str]:
     return out
 
 
-def ensure_rec_model(lang: str) -> Path:
-    """拿到多语言识别模型，没有就下（多源回退 + sha256 校验，下坏了重下）。"""
+def ensure_rec_model(lang: str, on_bytes=None) -> Path:
+    """拿到多语言识别模型，没有就下（多源回退 + sha256 校验，下坏了重下）。
+
+    on_bytes(done, total)：字节级进度回调，total 为 0 表示服务端没给总长。
+    """
     info = REC_MODELS.get(lang)
     if not info:
         raise OcrError(f"不认识的语言模型：{lang}（可选：{'、'.join(REC_MODELS)}）")
@@ -282,6 +285,9 @@ def ensure_rec_model(lang: str) -> Path:
     dst = MODEL_DIR / Path(url).name
 
     if dst.is_file() and hashlib.sha256(dst.read_bytes()).hexdigest() == sha:
+        if on_bytes:
+            n = dst.stat().st_size
+            on_bytes(n, n)
         return dst
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -303,11 +309,29 @@ def ensure_rec_model(lang: str) -> Path:
                     if code == 200 and done > 0:  # 服务端不支持 Range，从 0 重发
                         fh.seek(0)
                         fh.truncate()
+                        done = 0
+                    total = 0
+                    crange = resp.headers.get("Content-Range") or ""
+                    if "/" in crange:
+                        try:
+                            total = int(crange.rsplit("/", 1)[1])
+                        except ValueError:
+                            total = 0
+                    if not total:
+                        try:
+                            total = done + int(resp.headers.get("Content-Length") or 0)
+                        except ValueError:
+                            total = 0
+                    if on_bytes:
+                        on_bytes(done, total)
                     while True:
                         chunk = resp.read(1 << 16)
                         if not chunk:
                             break
                         fh.write(chunk)
+                        done += len(chunk)
+                        if on_bytes:
+                            on_bytes(done, total)
                 got = hashlib.sha256(tmp.read_bytes()).hexdigest()
                 if got != sha:
                     errors.append(f"{source_url.split('/')[2]} 第 {attempt} 次：校验不符（拿到 {got[:12]}…）")
