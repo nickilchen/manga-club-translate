@@ -46,6 +46,15 @@ FILES = (
     "onnx/encoder_model_quantized.onnx",
     "onnx/decoder_model_quantized.onnx",
 )
+# 每个文件的最低合法字节数。config.json 只有 873B、tokenizer.json 也远小于 1KB，
+# 所以不能用统一的 1024 门槛——否则第一个文件就会被误判“文件过小”而永远下不下来。
+MIN_BYTES = {
+    "config.json": 200,
+    "tokenizer.json": 1024,
+    "sentencepiece.bpe.model": 1024,
+    "onnx/encoder_model_quantized.onnx": 1024 * 1024,
+    "onnx/decoder_model_quantized.onnx": 1024 * 1024,
+}
 
 # NLLB 语言标签 -> token id（由 tokenizer 动态取，这里只记映射）
 SRC_LANG = {
@@ -113,8 +122,11 @@ def _download_one(rel: str, log) -> Path:
                         if not chunk:
                             break
                         fh.write(chunk)
-                if tmp.stat().st_size < 1024:
-                    errors.append(f"{src_url.split('/')[2]} 第{attempt}次：文件过小")
+                min_bytes = MIN_BYTES.get(rel, 1024)
+                if tmp.stat().st_size < min_bytes:
+                    errors.append(
+                        f"{src_url.split('/')[2]} 第{attempt}次：文件过小"
+                        f"({tmp.stat().st_size}B < {min_bytes}B)")
                     continue
                 tmp.replace(dst)
                 log(f"  · 下载 {rel} ({dst.stat().st_size/1024/1024:.0f} MB)")
@@ -253,6 +265,10 @@ class LocalTranslator:
             gen.append(nxt)
             seq.append(nxt)
         return self._tk.decode(gen, skip_special_tokens=True).strip() or text
+
+    def flush(self) -> None:
+        """对齐 FreeTranslator 接口。离线翻译不落盘缓存，无需操作。"""
+        return None
 
     def summary(self) -> str:
         return "离线翻译：NLLB-200-600M (ONNX)" if self._dec is not None else ""
