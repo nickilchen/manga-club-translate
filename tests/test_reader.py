@@ -1,0 +1,196 @@
+# -*- coding: utf-8 -*-
+"""在线阅读后端测试：书架扫描、章节页、进度、图片代理（含 SSRF 防护）。
+
+全部离线：图片用一个本地 HTTP 服务提供，不访问真实站点。
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+import manga18_dl as core  # noqa: E402
+import manga18_translate as tr  # noqa: E402
+import manga_reader as reader  # noqa: E402
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+)
+
+
+# --------------------------------------------------------------------------
+# 本地图床
+# --------------------------------------------------------------------------
+class _Hits:
+    def __init__(self) -> None:
+        self.png = 0
+        self.html = 0
+
+
+HITS = _Hits()
+
+
+class ImgHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/a.png"):
+            HITS.png += 1
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(PNG)))
+            self.end_headers()
+            self.wfile.write(PNG)
+        elif self.path.startswith("/a.html"):
+            HITS.html += 1
+            body = b"<html><body>not an image</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+
+@pytest.fixture(scope="module")
+def img_server():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), ImgHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+
+
+# --------------------------------------------------------------------------
+# 临时书架
+# --------------------------------------------------------------------------
+@pytest.fixture()
+def lib(tmp_path: Path) -> Path:
+    m = tmp_path / "Demo Manga"
+    for n, pages in ((1, 3), (2, 2)):
+        cd = m / f"Chapter {n}"
+        cd.mkdir(parents=True)
+        for i in range(1, pages + 1):
+            (cd / f"{i:03d}.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 60)
+    zh = m / "Chapter 2" / tr.OUT_DIR_NAME
+    zh.mkdir()
+    (zh / "001.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 60)
+    return tmp_path
+
+
+def test_scan_library(lib: Path):
+    items = reader.scan_library(lib, use_cache=False)
+    assert len(items) == 1
+    it = items[0]
+    assert it["title"] == "Demo Manga"
+    assert it["chapters"] == 2
+    assert it["pages"] == 5
+    assert it["translated_chapters"] == 1
+    assert it["first"] == "1" and it["latest"] == "2"
+    assert it["cover"].startswith("/api/img?rel=")
+
+
+def test_manga_detail_and_pages(lib: Path):
+    d = reader.manga_detail(lib, "Demo Manga")
+    assert [c["number"] for c in d["chapters"]] == [1.0, 2.0]
+    assert d["chapters"][1]["has_zh"] is True
+    assert d["chapters"][1]["pages"] == 2
+
+    zh = reader.chapter_pages(lib, "Demo Manga", 2, "zh")
+    assert zh["variant"] == "zh" and zh["count"] == 1 and zh["translated"]
+    src = reader.chapter_pages(lib, "Demo Manga", 2, "src")
+    assert src["variant"] == "src" and src["count"] == 2
+    # 页序与尺寸字段（前端靠 w/h 精确占位）
+    assert src["pages"][0]["name"] == "001.jpg"
+    assert "w" in src["pages"][0] and "h" in src["pages"][0]
+    assert src["pages"][0]["url"].startswith("/api/img?rel=")
+
+    # 没有译文的章节，请求 zh 应退回原文而不是报错
+    fallback = reader.chapter_pages(lib, "Demo Manga", 1, "zh")
+    assert fallback["variant"] == "src" and fallback["zh_available"] is False
+
+
+def test_missing_raises(lib: Path):
+    with pytest.raises(reader.ReaderError):
+        reader.manga_detail(lib, "不存在的漫画")
+    with pytest.raises(reader.ReaderError):
+        reader.chapter_pages(lib, "Demo Manga", 999, "zh")
+
+
+def test_title_traversal_blocked(lib: Path):
+    """书名字段来自 URL，不能让 `..` 指到产物目录外面去。"""
+    for bad in ("..", "../etc", "a/b", "a\\b", "", "   "):
+        with pytest.raises(reader.ReaderError):
+            reader.manga_detail(lib, bad)
+        with pytest.raises(reader.ReaderError):
+            reader.chapter_pages(lib, bad, 1, "zh")
+
+
+def test_progress_roundtrip(lib: Path):
+    reader.save_progress(lib, "Demo Manga", 2, 3, 5)
+    data = reader.read_progress(lib)
+    item = data["items"]["Demo Manga"]
+    assert item["chapter"] == 2.0 and item["page"] == 3 and item["total"] == 5
+    assert (lib / reader.PROGRESS_NAME).is_file()
+
+    # 覆盖写而不是追加
+    reader.save_progress(lib, "Demo Manga", 1, 1, 3)
+    assert reader.read_progress(lib)["items"]["Demo Manga"]["page"] == 1
+
+    # 坏文件不该炸，返回空结构
+    (lib / reader.PROGRESS_NAME).write_text("{不是 json", encoding="utf-8")
+    assert reader.read_progress(lib)["items"] == {}
+
+
+def test_ssrf_guard(monkeypatch):
+    monkeypatch.setattr(core, "BASE", "https://manga18fx.com")
+    monkeypatch.delenv("MANGA_PROXY_ALLOW_PRIVATE", raising=False)
+    for bad in ("http://127.0.0.1/x.png", "http://169.254.169.254/latest/meta-data",
+                "http://10.0.0.5/a.png", "http://192.168.1.2/a.png",
+                "file:///etc/passwd", "ftp://example.com/a.png", ""):
+        with pytest.raises(reader.ReaderError):
+            reader.check_url(bad)
+
+
+def test_proxy_allow_private(monkeypatch, img_server):
+    """自建内网镜像：MANGA_PROXY_ALLOW_PRIVATE=1 时放行。"""
+    monkeypatch.setenv("MANGA_PROXY_ALLOW_PRIVATE", "1")
+    monkeypatch.setattr(core, "BASE", "https://manga18fx.com")
+    reader.check_url(img_server + "/a.png")     # 不抛异常即通过
+
+
+def test_fetch_image_and_cache(monkeypatch, img_server):
+    # 把站点 base 指到本地，让 loopback 成为「可信 host」（模拟自建镜像）
+    monkeypatch.setattr(core, "BASE", img_server)
+    monkeypatch.delenv("MANGA_PROXY_ALLOW_PRIVATE", raising=False)
+    reader._IMG_CACHE.clear()
+    reader._IMG_CACHE_BYTES = 0
+
+    data, ctype = reader.fetch_image(img_server + "/a.png")
+    assert data == PNG and ctype == "image/png"
+    hits = HITS.png
+    data2, _ = reader.fetch_image(img_server + "/a.png")
+    assert data2 == PNG and HITS.png == hits, "第二次应命中内存缓存"
+
+    with pytest.raises(reader.ReaderError):
+        reader.fetch_image(img_server + "/a.html")
+    assert HITS.html == 1
+
+    st = reader.cache_stats()
+    assert st["entries"] >= 1 and st["bytes"] >= len(PNG)
+
+
+def test_page_sort_key():
+    assert tr.page_sort_key(Path("2.jpg")) < tr.page_sort_key(Path("10.jpg"))
+    assert reader.chapter_number("Chapter 12.5") == 12.5
+    assert reader.chapter_number("中文版") is None

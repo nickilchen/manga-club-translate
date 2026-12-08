@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0e1013">
+<title>在线看漫画</title>
+<style>
+:root{
+  --bg:#0e1013; --bg2:#15181d; --bg3:#1b1f26; --line:#252b34;
+  --ink:#e9ecf1; --ink2:#9aa4b1; --ink3:#6a7480;
+  --acc:#5b8cff; --acc2:#3f6fe0; --warm:#f0b429; --ok:#35c07f; --bad:#e2564d;
+  --bar:56px; --radius:10px;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input{font:inherit;color:inherit}
+a{color:var(--acc);text-decoration:none}
+img{-webkit-user-drag:none;user-select:none}
+
+/* ---------------- 顶栏 ---------------- */
+#bar{position:fixed;z-index:40;top:0;left:0;right:0;height:calc(var(--bar) + var(--safe-t));
+  padding-top:var(--safe-t);display:flex;align-items:center;gap:10px;padding-left:8px;padding-right:8px;
+  background:rgba(14,16,19,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);
+  transition:transform .22s ease}
+#bar.hide{transform:translateY(-100%)}
+#bar .ttl{min-width:0;flex:1;display:flex;flex-direction:column;line-height:1.2}
+#bar .ttl b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar .ttl span{font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{width:38px;height:38px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;
+  color:var(--ink2);flex:none}
+.icon:hover,.icon:active{background:var(--bg3);color:var(--ink)}
+.icon svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools{display:flex;align-items:center;gap:2px}
+.tbtn{height:32px;padding:0 10px;border-radius:8px;font-size:12.5px;color:var(--ink2);
+  border:1px solid transparent;white-space:nowrap}
+.tbtn:hover{background:var(--bg3);color:var(--ink)}
+.tbtn.on{background:rgba(91,140,255,.16);color:#9db9ff;border-color:rgba(91,140,255,.35)}
+.tbtn:disabled{opacity:.35;cursor:not-allowed}
+@media(max-width:640px){
+  .tools .wide{display:none}
+  #bar{gap:4px}
+}
+
+/* ---------------- 书架 ---------------- */
+#lib{padding:calc(var(--bar) + var(--safe-t) + 18px) 16px calc(40px + var(--safe-b));max-width:1180px;margin:0 auto}
+.hero{display:none;position:relative;border-radius:14px;overflow:hidden;margin-bottom:18px;
+  background:linear-gradient(120deg,#1d2433,#141820);border:1px solid var(--line);min-height:132px}
+.hero.on{display:flex;align-items:stretch;gap:16px;padding:14px}
+.hero img{width:78px;height:104px;object-fit:cover;border-radius:8px;background:var(--bg3);flex:none}
+.hero .txt{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.hero .k{font-size:11px;letter-spacing:.14em;color:var(--warm);text-transform:uppercase}
+.hero h2{margin:0;font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero .m{font-size:12px;color:var(--ink3)}
+.hero .go{margin-top:6px;align-self:flex-start;padding:7px 14px;border-radius:8px;background:var(--acc);
+  color:#fff;font-size:12.5px;font-weight:500}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.tabs{display:flex;gap:4px;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:3px}
+.tab{padding:6px 13px;border-radius:7px;font-size:12.5px;color:var(--ink2)}
+.tab.on{background:var(--bg3);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.search{flex:1;min-width:160px;position:relative}
+.search input{width:100%;height:36px;padding:0 12px 0 34px;border-radius:9px;border:1px solid var(--line);
+  background:var(--bg2);outline:none;font-size:13px}
+.search input:focus{border-color:#3b4c6b;background:var(--bg3)}
+.search svg{position:absolute;left:10px;top:9px;width:16px;height:16px;stroke:var(--ink3);fill:none;stroke-width:1.8}
+.btn{height:36px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--bg2);
+  color:var(--ink2);font-size:12.5px;white-space:nowrap}
+.btn:hover{border-color:#3b4c6b;color:var(--ink)}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:500}
+.btn.primary:hover{background:var(--acc2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+@media(max-width:480px){.grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+  transition:transform .15s ease,border-color .15s ease;cursor:pointer}
+.card:hover{transform:translateY(-2px);border-color:#38445a}
+.card .cv{position:relative;aspect-ratio:3/4;background:linear-gradient(150deg,#232a36,#171b21);overflow:hidden}
+.card .cv img{width:100%;height:100%;object-fit:cover;display:block}
+.card .cv .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  font-size:30px;font-weight:600;color:#3b4658}
+.card .cv .badge{position:absolute;left:6px;top:6px;padding:2px 7px;border-radius:6px;
+  background:rgba(10,12,15,.78);backdrop-filter:blur(4px);font-size:10.5px;color:#cfd7e3}
+.card .cv .badge.zh{color:#8fe0b4}
+.card .info{padding:8px 10px 10px}
+.card .nm{font-size:12.5px;font-weight:500;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;
+  -webkit-box-orient:vertical;overflow:hidden;min-height:34px}
+.card .sub{margin-top:3px;font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .sub b{color:var(--ink2);font-weight:500}
+.empty{text-align:center;color:var(--ink3);padding:60px 20px;font-size:13px;line-height:2}
+.empty a{color:var(--acc)}
+
+/* ---------------- 阅读器 ---------------- */
+#viewer{position:fixed;inset:0;background:#07080a;display:none;z-index:30}
+#viewer.on{display:block}
+#stage{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  touch-action:pan-y}
+#stage.paged{overflow:hidden;touch-action:none;display:flex;align-items:center;justify-content:center}
+#stage.double{display:flex;align-items:center;justify-content:center;gap:0}
+.pg{position:relative;margin:0 auto;background:#0b0d10;
+  width:calc(100% * var(--zoom,1));max-width:calc(900px * var(--zoom,1))}
+.pg img{display:block;width:100%;height:auto;margin:0 auto}
+#stage.paged .pg{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+#stage.paged .pg img{width:auto;height:auto;max-width:100%;max-height:100%;object-fit:contain;
+  transform-origin:center center}
+#stage.paged.zoomed{overflow:auto;display:block;touch-action:pan-x pan-y}
+#stage.paged.zoomed .pg{width:max-content;height:auto;min-height:100%}
+#stage.paged.zoomed .pg img{max-width:none;max-height:none}
+#stage.double .pg{flex:1;height:100%;display:flex;align-items:center;justify-content:center}
+#stage.double .pg img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain}
+.spin{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ink3);
+  font-size:12.5px;gap:8px}
+.spin i{width:14px;height:14px;border:2px solid #2c3440;border-top-color:var(--acc);border-radius:50%;
+  animation:sp .8s linear infinite;display:block}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* 底部控制条 */
+#pager{position:fixed;z-index:35;left:0;right:0;bottom:0;padding:8px 14px calc(8px + var(--safe-b));
+  background:linear-gradient(to top,rgba(7,8,10,.96),rgba(7,8,10,.72) 70%,transparent);
+  display:none;gap:10px;align-items:center;transition:transform .22s ease}
+#viewer.on #pager.on{display:flex}
+#pager.hide{transform:translateY(110%)}
+#pager input[type=range]{flex:1;accent-color:var(--acc);height:3px}
+#pager .num{font-size:11.5px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+#pager .mini{width:30px;height:30px;border-radius:7px;display:flex;align-items:center;justify-content:center;
+  color:var(--ink2)}
+#pager .mini:hover{background:var(--bg3);color:var(--ink)}
+
+/* 章节抽屉 */
+#drawer{position:fixed;z-index:50;top:0;right:0;bottom:0;width:min(86vw,340px);background:var(--bg2);
+  border-left:1px solid var(--line);transform:translateX(102%);transition:transform .24s ease;
+  display:flex;flex-direction:column;padding-top:var(--safe-t)}
+#drawer.on{transform:none}
+#drawer .hd{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
+#drawer .hd b{flex:1;font-size:13.5px;font-weight:600}
+#drawer .list{flex:1;overflow:auto;padding:8px}
+#drawer .ci{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:8px;font-size:13px;
+  color:var(--ink2);cursor:pointer}
+#drawer .ci:hover{background:var(--bg3)}
+#drawer .ci.on{background:rgba(91,140,255,.14);color:#a9c2ff}
+#drawer .ci .no{font-variant-numeric:tabular-nums;min-width:42px;color:var(--ink3)}
+#drawer .ci.on .no{color:#8aa9ff}
+#drawer .ci .tag{margin-left:auto;font-size:10px;color:var(--ok);border:1px solid rgba(53,192,127,.35);
+  padding:1px 5px;border-radius:4px}
+#mask{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:45;display:none}
+#mask.on{display:block}
+
+/* 章末 */
+.endnav{padding:26px 20px 90px;text-align:center;color:var(--ink3);font-size:12.5px}
+.endnav .btns{display:flex;gap:10px;justify-content:center;margin-top:12px;flex-wrap:wrap}
+.endnav .btn{height:40px;padding:0 18px}
+
+/* 在线直读弹窗 */
+.modal{position:fixed;inset:0;z-index:60;background:rgba(6,7,9,.72);backdrop-filter:blur(4px);
+  display:none;align-items:center;justify-content:center;padding:16px}
+.modal.on{display:flex}
+.modal .box{width:min(520px,100%);background:var(--bg2);border:1px solid var(--line);border-radius:14px;
+  padding:18px;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+.modal h3{margin:0 0 4px;font-size:15px}
+.modal p{margin:0 0 14px;font-size:12px;color:var(--ink3);line-height:1.7}
+.modal label{display:block;font-size:11.5px;color:var(--ink3);margin:10px 0 5px}
+.modal input{width:100%;height:38px;padding:0 11px;border-radius:8px;border:1px solid var(--line);
+  background:var(--bg);outline:none;font-size:13px}
+.modal input:focus{border-color:#3b4c6b}
+.modal .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.hint{font-size:11px;color:var(--ink3);margin-top:6px;line-height:1.6}
+
+/* 提示 */
+#toast{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translate(-50%,14px);
+  z-index:70;background:rgba(28,33,41,.96);border:1px solid #333c49;color:#e6ebf2;
+  padding:9px 16px;border-radius:9px;font-size:12.5px;opacity:0;pointer-events:none;transition:.2s;
+  max-width:86vw;text-align:center}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<header id="bar">
+  <button class="icon" id="btnBack" title="返回">
+    <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <div class="ttl"><b id="barTitle">书架</b><span id="barSub">已汉化的漫画都在这里</span></div>
+  <div class="tools">
+    <button class="tbtn" id="btnVariant" title="切换原文/译文">译文</button>
+    <button class="tbtn" id="btnMode" title="切换阅读模式">条漫</button>
+    <button class="tbtn wide" id="btnZoomOut" title="缩小">−</button>
+    <button class="tbtn wide" id="btnZoomIn" title="放大">＋</button>
+    <button class="tbtn" id="btnChapters" title="章节目录">目录</button>
+    <button class="icon" id="btnFull" title="全屏">
+      <svg viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 00-2 2v3M16 3h3a2 2 0 012 2v3M8 21H5a2 2 0 01-2-2v-3M16 21h3a2 2 0 002-2v-3"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- 书架 -->
+<main id="lib">
+  <div class="hero" id="hero"></div>
+  <div class="row">
+    <div class="tabs">
+      <button class="tab on" data-tab="all">全部</button>
+      <button class="tab" data-tab="zh">有译文</button>
+      <button class="tab" data-tab="src">仅原文</button>
+    </div>
+    <div class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" placeholder="搜书名…">
+    </div>
+    <button class="btn" id="btnOnline">在线直读</button>
+    <button class="btn" id="btnReload" title="重新扫描产物目录">刷新</button>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" style="display:none"></div>
+</main>
+
+<!-- 阅读器 -->
+<main id="viewer">
+  <div id="stage"></div>
+  <div id="pager">
+    <button class="mini" id="pgPrev" title="上一页">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <span class="num" id="pgNum">1 / 1</span>
+    <input type="range" id="pgRange" min="1" max="1" value="1">
+    <button class="mini" id="pgNext" title="下一页">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+  </div>
+</main>
+
+<div id="mask"></div>
+<aside id="drawer">
+  <div class="hd">
+    <b id="dwTitle">目录</b>
+    <button class="icon" id="dwClose">
+      <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="list" id="dwList"></div>
+</aside>
+
+<div class="modal" id="onlineModal">
+  <div class="box">
+    <h3>在线直读</h3>
+    <p>粘贴站点上的章节地址，不下载、不占空间，直接看原图。需要走本站代理（防盗链）。</p>
+    <label>章节地址</label>
+    <input id="onlineUrl" placeholder="https://…/manhwa/xxx/chapter-12">
+    <label>Cookie（站点要人机校验时才填）</label>
+    <input id="onlineCookie" placeholder="cf_clearance=…; 其他=…">
+    <div class="hint">解析在服务端完成；图片经 /api/proxy 转发。首次打开约 2~5 秒。</div>
+    <div class="acts">
+      <button class="btn" id="onlineCancel">取消</button>
+      <button class="btn primary" id="onlineGo">打开</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const stage = $('stage');
+const VIEWER = $('viewer'), LIB = $('lib'), BAR = $('bar'), PAGER = $('pager');
+
+const S = {
+  lib: [], tab: 'all', q: '',
+  title: '', detail: null, chapter: 0,
+  pages: [], idx: 0, mode: 'scroll', variant: 'zh', zoom: 1,
+  online: null, progress: {}, token: 0, loading: false,
+  barTimer: 0, saveTimer: 0, io: null,
+};
+
+/* ---------------- 基础 ---------------- */
+function toast(msg, ms) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms || 2200);
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+    ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function api(path, opts) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) { throw new Error('网络断了：' + e.message); }
+  const ct = r.headers.get('content-type') || '';
+  if (!r.ok) {
+    let d = '';
+    try { d = (await r.json()).detail || ''; } catch (_) {}
+    throw new Error(d || (r.status + ' ' + (r.statusText || '请求失败')));
+  }
+  if (!ct.includes('json')) throw new Error('服务返回的不是 JSON（可能正在重启）');
+  return r.json();
+}
+function fmtNum(n) {
+  return (Math.round(Number(n) * 10) / 10).toString();
+}
+function chapterOf(n) {
+  const v = Number(n);
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+}
+
+/* ---------------- 路由 ---------------- */
+// #/                                   书架
+// #/r/<title>/<chapter>/<page>         本地阅读
+// #/o/<url>/<page>                     在线阅读
+function parseHash() {
+  const h = decodeURIComponent(location.hash.replace(/^#/, ''));
+  if (h.startsWith('/r/')) {
+    const parts = h.slice(3).split('/');
+    return { view: 'read', title: parts[0] || '', chapter: Number(parts[1] || 1),
+             page: Math.max(1, Number(parts[2] || 1)) };
+  }
+  if (h.startsWith('/o/')) {
+    const rest = h.slice(3);
+    const i = rest.lastIndexOf('/');
+    return { view: 'online', url: rest.slice(0, i), page: Math.max(1, Number(rest.slice(i + 1) || 1)) };
+  }
+  return { view: 'lib' };
+}
+function goHash(hash, replace) {
+  if (replace) history.replaceState(null, '', hash);
+  else history.pushState(null, '', hash);
+  route();
+}
+window.addEventListener('popstate', route);
+window.addEventListener('hashchange', route);
+
+let routeSeq = 0;
+async function route() {
+  const r = parseHash();
+  const seq = ++routeSeq;
+  if (r.view === 'lib') {
+    showLibrary();
+    return;
+  }
+  if (r.view === 'read') {
+    try {
+      await openChapter(r.title, r.chapter, r.page, seq);
+    } catch (e) { toast(e.message, 3200); goHash('#/', true); }
+    return;
+  }
+  if (r.view === 'online') {
+    try {
+      await openOnline(r.url, r.page, seq);
+    } catch (e) { toast(e.message, 3200); goHash('#/', true); }
+  }
+}
+
+/* ---------------- 书架 ---------------- */
+function showLibrary() {
+  S.title = ''; S.detail = null; S.chapter = 0; S.pages = []; S.online = null;
+  VIEWER.classList.remove('on');
+  LIB.style.display = '';
+  BAR.classList.remove('hide');
+  PAGER.classList.remove('on');
+  $('btnVariant').style.display = 'none';
+  $('btnMode').style.display = 'none';
+  $('btnChapters').style.display = 'none';
+  $('btnZoomIn').style.display = 'none';
+  $('btnZoomOut').style.display = 'none';
+  $('barTitle').textContent = '书架';
+  $('barSub').textContent = '已汉化的漫画都在这里';
+  loadLibrary();
+}
+
+function progressText(p) {
+  if (!p) return '';
+  return '读到第 ' + chapterOf(p.chapter) + ' 话 · 第 ' + p.page + ' 页';
+}
+
+function pickContinue() {
+  let best = null, bestAt = 0;
+  S.lib.forEach(it => {
+    const p = it.progress;
+    if (p && p.at > bestAt) { bestAt = p.at; best = it; }
+  });
+  return best;
+}
+
+function renderHero() {
+  const it = pickContinue();
+  const hero = $('hero');
+  if (!it) { hero.classList.remove('on'); hero.innerHTML = ''; return; }
+  hero.classList.add('on');
+  hero.innerHTML =
+    (it.cover ? '<img src="' + esc(it.cover) + '" alt="" onerror="this.style.visibility=\'hidden\'">'
+              : '<div style="width:78px;height:104px;border-radius:8px;background:#232a36;flex:none"></div>') +
+    '<div class="txt"><div class="k">继续阅读</div>' +
+    '<h2>' + esc(it.title) + '</h2>' +
+    '<div class="m">' + esc(progressText(it.progress)) + '</div>' +
+    '<button class="go" id="heroGo">接着看</button></div>';
+  $('heroGo').onclick = () => {
+    const p = it.progress;
+    goHash('#/r/' + encodeURIComponent(it.title) + '/' + p.chapter + '/' + (p.page || 1));
+  };
+}
+
+function renderGrid() {
+  const grid = $('grid'), empty = $('empty');
+  let items = S.lib.slice();
+  if (S.tab === 'zh') items = items.filter(it => it.translated_chapters > 0);
+  if (S.tab === 'src') items = items.filter(it => it.translated_chapters === 0);
+  if (S.q) {
+    const q = S.q.toLowerCase();
+    items = items.filter(it => it.title.toLowerCase().includes(q));
+  }
+  if (!items.length) {
+    grid.innerHTML = '';
+    empty.style.display = '';
+    empty.innerHTML = S.lib.length
+      ? '没有符合条件的漫画。<br><a href="#" onclick="clearFilter();return false">清掉筛选</a>'
+      : '书架还是空的。<br>去 <a href="/">控制台</a> 选一本漫画汉化几话，成品会自动出现在这里。' +
+        '<br><br><a href="#" onclick="openOnlineBox();return false">或者先在线直读 →</a>';
+    return;
+  }
+  empty.style.display = 'none';
+  grid.innerHTML = items.map(it => {
+    const badge = it.translated_chapters > 0
+      ? '<span class="badge zh">中文 ' + it.translated_chapters + '/' + it.chapters + '</span>'
+      : '<span class="badge">原文</span>';
+    const cv = it.cover
+      ? '<img loading="lazy" src="' + esc(it.cover) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'flex\'">'
+      : '';
+    const ph = '<div class="ph" style="' + (it.cover ? 'display:none' : '') + '">' +
+               esc(it.title.slice(0, 1)) + '</div>';
+    const prog = it.progress ? '<div class="sub">' + esc(progressText(it.progress)) + '</div>' : '';
+    return '<div class="card" data-title="' + esc(it.title) + '">' +
+      '<div class="cv">' + cv + ph + badge + '</div>' +
+      '<div class="info"><div class="nm">' + esc(it.title) + '</div>' +
+      '<div class="sub">' + it.chapters + ' 话 · ' + it.pages + ' 页</div>' + prog + '</div></div>';
+  }).join('');
+  grid.querySelectorAll('.card').forEach(el => {
+    el.onclick = () => {
+      const it = S.lib.find(x => x.title === el.dataset.title);
+      const p = it && it.progress;
+      goHash('#/r/' + encodeURIComponent(el.dataset.title) + '/' +
+             (p ? p.chapter : (it ? it.first : 1)) + '/' + (p ? (p.page || 1) : 1));
+    };
+  });
+}
+
+async function loadLibrary() {
+  try {
+    const d = await api('/api/library');
+    S.lib = d.items || [];
+    S.progress = d.progress || {};
+    renderHero();
+    renderGrid();
+  } catch (e) {
+    $('grid').innerHTML = '';
+    $('empty').style.display = '';
+    $('empty').innerHTML = '书架加载失败：' + esc(e.message) + '<br><a href="#" onclick="loadLibrary();return false">重试</a>';
+  }
+}
+function clearFilter() {
+  S.q = ''; $('q').value = ''; S.tab = 'all';
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === 'all'));
+  renderGrid();
+}
+
+/* ---------------- 打开章节 ---------------- */
+async function openChapter(title, chapter, page, seq) {
+  if (!title) throw new Error('缺少漫画名');
+  // 先拿详情（章节清单），再拿这一话的页
+  const det = await api('/api/library/' + encodeURIComponent(title));
+  if (seq !== routeSeq) return;
+  S.title = title; S.detail = det; S.online = null;
+  const ch = det.chapters.find(c => Math.abs(c.number - chapter) < 1e-6) || det.chapters[0];
+  S.chapter = ch.number;
+  const variant = ch.has_zh ? (S.variant || 'zh') : 'src';
+  const data = await api('/api/read/chapter?title=' + encodeURIComponent(title) +
+                         '&chapter=' + ch.number + '&variant=' + variant);
+  if (seq !== routeSeq) return;
+  enterReader(data, page || 1);
+}
+
+async function openOnline(url, page, seq) {
+  const cookie = localStorage.getItem('reader.cookie') || '';
+  const d = await api('/api/read/online?url=' + encodeURIComponent(url) +
+                      '&cookie=' + encodeURIComponent(cookie));
+  if (seq !== routeSeq) return;
+  const host = (() => { try { return new URL(url).host } catch (e) { return '在线'; } })();
+  S.title = '在线 · ' + host;
+  S.detail = null; S.chapter = 0; S.online = { url: url, pages: d.pages };
+  enterReader({
+    title: S.title, chapter_label: '', variant: 'src', translated: false,
+    zh_available: false, count: d.count,
+    pages: d.pages.map(p => ({ name: p.name, url: p.url }))
+  }, page || 1);
+  const hist = JSON.parse(localStorage.getItem('reader.online.history') || '[]');
+  const next = [{ url: url, at: Date.now() }].concat(hist.filter(h => h.url !== url)).slice(0, 20);
+  localStorage.setItem('reader.online.history', JSON.stringify(next));
+}
+
+/* ---------------- 渲染阅读器 ---------------- */
+function enterReader(data, page) {
+  LIB.style.display = 'none';
+  VIEWER.classList.add('on');
+  PAGER.classList.add('on');
+  S.pages = data.pages || [];
+  S.idx = Math.min(Math.max(1, page), S.pages.length) - 1;
+  S.variant = data.variant || 'src';
+  S.zhAvailable = !!data.zh_available;
+  $('btnVariant').style.display = S.online ? 'none' : '';
+  $('btnMode').style.display = '';
+  $('btnChapters').style.display = S.detail ? '' : 'none';
+  $('btnZoomIn').style.display = '';
+  $('btnZoomOut').style.display = '';
+  $('btnVariant').textContent = S.variant === 'zh' ? '译文' : '原文';
+  $('btnVariant').classList.toggle('on', S.variant === 'zh');
+  $('btnVariant').disabled = !S.zhAvailable;
+  if (!S.zhAvailable && !S.online) $('btnVariant').title = '这一话没有译文，看的是原文';
+  $('barTitle').textContent = data.title || S.title;
+  const chMeta = S.detail ? S.detail.chapters.find(c => Math.abs(c.number - data.chapter) < 1e-6) : null;
+  const totalPages = chMeta ? chMeta.pages : 0;
+  let sub;
+  if (S.online) {
+    sub = S.pages.length + ' 页 · 在线直读';
+  } else if (data.translated && totalPages > S.pages.length) {
+    // 只汉化了一部分：明确告诉用户「译文 3 / 共 22 页」，否则会以为丢页了
+    sub = '第 ' + chapterOf(data.chapter) + ' 话 · 译文 ' + S.pages.length + ' / 共 ' + totalPages + ' 页';
+  } else {
+    sub = '第 ' + chapterOf(data.chapter) + ' 话 · ' + S.pages.length + ' 页' +
+          (data.translated ? ' · 中文' : ' · 原文');
+  }
+  $('barSub').textContent = sub;
+  document.title = (data.title || '阅读') + ' · 在线看漫画';
+  buildStage();
+  bindStage();
+  showPage(S.idx, true);
+  showBar(false);        // 进章节先把控件亮出来，等用户真的往下翻再自动收起
+  if (S.detail) renderDrawer();
+}
+
+function buildStage() {
+  stage.className = '';
+  stage.scrollTop = 0;
+  stage.innerHTML = '';
+  S.io && S.io.disconnect();
+  const mode = S.mode;
+  if (mode === 'scroll') {
+    stage.style.setProperty('--pg-ratio', '1.45');
+    const frag = document.createDocumentFragment();
+    S.pages.forEach((p, i) => {
+      const d = document.createElement('div');
+      d.className = 'pg'; d.dataset.i = i;
+      // 有真实尺寸就按它占位（长条漫一页能差 10 倍高宽比），没有才用估算比例
+      d.style.aspectRatio = (p.w && p.h) ? (p.w + ' / ' + p.h) : '1 / var(--pg-ratio)';
+      const img = document.createElement('img');
+      img.alt = ''; img.decoding = 'async';
+      img.loading = i < 3 ? 'eager' : 'lazy';
+      img.src = p.url;
+      img.onload = () => {
+        d.style.aspectRatio = '';
+        if (i === 0 && img.naturalWidth) {
+          stage.style.setProperty('--pg-ratio', String(img.naturalHeight / img.naturalWidth));
+        }
+      };
+      d.appendChild(img);
+      frag.appendChild(d);
+    });
+    const end = document.createElement('div');
+    end.className = 'endnav';
+    end.id = 'endNav';
+    end.innerHTML = endNavHtml();
+    frag.appendChild(end);
+    stage.appendChild(frag);
+    $('endNav').querySelectorAll('[data-act]').forEach(b => b.onclick = () => chapterStep(b.dataset.act));
+    // 用 IntersectionObserver 记当前页，比 scroll+offsetTop 便宜得多
+    S.io = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (e.isIntersecting && e.intersectionRatio > 0.35) {
+          const i = Number(e.target.dataset.i);
+          if (!isNaN(i)) setIdx(i);
+        }
+      });
+    }, { root: stage, threshold: [0.35, 0.75] });
+    stage.querySelectorAll('.pg').forEach(el => S.io.observe(el));
+    stage.onscroll = onScroll;
+  } else if (mode === 'single') {
+    stage.classList.add('paged');
+    stage.innerHTML = '<div class="pg"><img id="pImg" alt=""></div>';
+    stage.onclick = onStageClick;
+  } else {
+    stage.classList.add('double');
+    stage.innerHTML = '<div class="pg"><img id="pImgL" alt=""></div><div class="pg"><img id="pImgR" alt=""></div>';
+    stage.onclick = onStageClick;
+  }
+  applyZoom();
+  updatePager();
+}
+
+function endNavHtml() {
+  if (S.online) {
+    return '<div>已经看到这一话的最后一页</div><div class="btns">' +
+      '<button class="btn" data-act="top">回到开头</button>' +
+      '<button class="btn primary" data-act="lib">回书架</button></div>';
+  }
+  const chs = S.detail ? S.detail.chapters : [];
+  const pos = chs.findIndex(c => Math.abs(c.number - S.chapter) < 1e-6);
+  const prev = pos > 0 ? chs[pos - 1] : null;
+  const next = pos >= 0 && pos < chs.length - 1 ? chs[pos + 1] : null;
+  const cur = pos >= 0 ? chs[pos] : null;
+  let h = '<div>第 ' + chapterOf(S.chapter) + ' 话看完了';
+  if (cur && S.variant === 'zh' && cur.pages > S.pages.length) {
+    h += '（译文只完成 ' + S.pages.length + ' / ' + cur.pages + ' 页，点「原文」可看全部）';
+  }
+  h += '</div><div class="btns">';
+  if (prev) h += '<button class="btn" data-act="prev">← 第 ' + chapterOf(prev.number) + ' 话</button>';
+  if (next) h += '<button class="btn primary" data-act="next">第 ' + chapterOf(next.number) + ' 话 →</button>';
+  if (!next) h += '<button class="btn" data-act="lib">回书架</button>';
+  return h + '</div>';
+}
+
+function bindStage() {
+  // 触屏手势：单页/双页左右滑，中间点一下收起工具栏
+  let sx = 0, sy = 0, st = 0, moved = false, pinch = 0, baseZoom = 1;
+  stage.ontouchstart = e => {
+    if (e.touches.length === 2) {
+      pinch = dist(e.touches); baseZoom = S.zoom; return;
+    }
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY;
+    st = Date.now(); moved = false;
+  };
+  stage.ontouchmove = e => {
+    if (e.touches.length === 2 && pinch) {
+      const z = Math.min(4, Math.max(1, baseZoom * dist(e.touches) / pinch));
+      S.zoom = z; applyZoom(); e.preventDefault(); return;
+    }
+    if (Math.abs(e.touches[0].clientX - sx) > 12 || Math.abs(e.touches[0].clientY - sy) > 12) moved = true;
+  };
+  stage.ontouchend = e => {
+    if (pinch) { pinch = 0; return; }
+    if (moved || Date.now() - st > 600) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      dx < 0 ? nextPage() : prevPage();
+    } else if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+      const w = window.innerWidth;
+      if (S.mode !== 'scroll') {
+        if (t.clientX < w * 0.3) prevPage();
+        else if (t.clientX > w * 0.7) nextPage();
+        else toggleBar();
+      } else {
+        toggleBar();
+      }
+    }
+  };
+  stage.ondblclick = e => {
+    if (S.mode === 'scroll') return;
+    S.zoom = S.zoom > 1.05 ? 1 : 2;
+    applyZoom();
+  };
+}
+
+function dist(touches) {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy) || 1;
+}
+
+function onStageClick(e) {
+  if (S.mode === 'scroll') return;
+  const w = window.innerWidth;
+  if (e.clientX < w * 0.3) prevPage();
+  else if (e.clientX > w * 0.7) nextPage();
+  else toggleBar();
+}
+
+function showPage(i, instant) {
+  S.idx = Math.min(Math.max(0, i), Math.max(0, S.pages.length - 1));
+  if (S.mode === 'scroll') {
+    const el = stage.querySelector('.pg[data-i="' + S.idx + '"]');
+    if (el) {
+      // 程序化跳页也会触发 scroll 事件，如果不屏蔽，onScroll 会把工具栏当成
+      // 「用户往下翻」立刻收起来 —— 刚进章节就看不到控件了。
+      S.noHideUntil = Date.now() + 700;
+      el.scrollIntoView({ block: 'start', behavior: instant ? 'auto' : 'smooth' });
+      setTimeout(() => { S.lastTop = stage.scrollTop; }, instant ? 0 : 360);
+    }
+  } else if (S.mode === 'single') {
+    const img = $('pImg');
+    if (img && S.pages[S.idx]) img.src = S.pages[S.idx].url;
+    preload(S.idx + 1); preload(S.idx - 1);
+  } else {
+    // 双页：左页是偶数位（第 2 张），右页是奇数位，符合从左往右的阅读顺序
+    const left = S.idx % 2 === 0 ? S.idx : S.idx - 1;
+    const li = $('pImgL'), ri = $('pImgR');
+    if (li) li.src = S.pages[left] ? S.pages[left].url : '';
+    if (ri) ri.src = S.pages[left + 1] ? S.pages[left + 1].url : '';
+    preload(left + 2);
+  }
+  updatePager();
+  saveProgress();
+}
+
+function preload(i) {
+  if (i < 0 || i >= S.pages.length) return;
+  const im = new Image();
+  im.src = S.pages[i].url;
+}
+
+function setIdx(i) {
+  if (i === S.idx) return;
+  S.idx = i;
+  updatePager();
+  saveProgress();
+}
+
+function updatePager() {
+  const n = S.pages.length || 1;
+  $('pgNum').textContent = (S.idx + 1) + ' / ' + n;
+  const r = $('pgRange');
+  r.max = String(n); r.value = String(S.idx + 1);
+  $('pgPrev').disabled = S.idx <= 0;
+  $('pgNext').disabled = S.idx >= n - 1;
+}
+
+function applyZoom() {
+  stage.style.setProperty('--zoom', String(S.zoom));
+  if (S.mode === 'scroll') return;
+  stage.classList.toggle('zoomed', S.zoom > 1.02);
+  const img = $('pImg');
+  if (img) {
+    img.style.width = S.zoom > 1.02 ? (S.zoom * 100) + '%' : '';
+    img.style.maxWidth = S.zoom > 1.02 ? 'none' : '';
+  }
+  if (S.mode === 'double') {
+    ['pImgL', 'pImgR'].forEach(id => {
+      const el = $(id);
+      if (el) { el.style.transform = S.zoom > 1.02 ? 'scale(' + S.zoom + ')' : ''; }
+    });
+  }
+}
+
+function nextPage() {
+  if (S.mode === 'scroll') {
+    stage.scrollBy({ top: stage.clientHeight * 0.92, behavior: 'smooth' });
+    return;
+  }
+  if (S.idx >= S.pages.length - 1) {
+    toast('已经是最后一页了');
+    return;
+  }
+  showPage(S.idx + (S.mode === 'double' ? 2 : 1));
+}
+function prevPage() {
+  if (S.mode === 'scroll') {
+    stage.scrollBy({ top: -stage.clientHeight * 0.92, behavior: 'smooth' });
+    return;
+  }
+  if (S.idx <= 0) { toast('已经是第一页了'); return; }
+  showPage(S.idx - (S.mode === 'double' ? 2 : 1));
+}
+
+function onScroll() {
+  if (S.mode !== 'scroll') return;
+  if (Date.now() < (S.noHideUntil || 0)) { S.lastTop = stage.scrollTop; return; }
+  const st = stage.scrollTop;
+  if (st > S.lastTop + 8) hideBar();
+  else if (st < S.lastTop - 8) showBar();
+  S.lastTop = st;
+}
+S.lastTop = 0;
+S.noHideUntil = 0;
+
+/* ---------------- 工具栏 ---------------- */
+function showBar(auto) {
+  BAR.classList.remove('hide');
+  PAGER.classList.remove('hide');
+  clearTimeout(S.barTimer);
+  if (auto) S.barTimer = setTimeout(hideBar, 2600);
+}
+function hideBar() {
+  BAR.classList.add('hide');
+  PAGER.classList.add('hide');
+}
+function toggleBar() {
+  if (BAR.classList.contains('hide')) showBar(true); else hideBar();
+}
+
+function setMode(m) {
+  S.mode = m;
+  $('btnMode').textContent = { scroll: '条漫', single: '单页', double: '双页' }[m];
+  buildStage();
+  bindStage();
+  showPage(S.idx, true);
+  localStorage.setItem('reader.mode', m);
+}
+
+async function setVariant(v) {
+  if (S.online || !S.detail) return;
+  if (v === 'zh' && !S.zhAvailable) { toast('这一话没有译文'); return; }
+  S.variant = v;
+  const data = await api('/api/read/chapter?title=' + encodeURIComponent(S.title) +
+                         '&chapter=' + S.chapter + '&variant=' + v);
+  const keep = S.idx;
+  S.pages = data.pages; S.variant = data.variant;
+  $('btnVariant').textContent = S.variant === 'zh' ? '译文' : '原文';
+  $('btnVariant').classList.toggle('on', S.variant === 'zh');
+  const meta = S.detail ? S.detail.chapters.find(c => Math.abs(c.number - S.chapter) < 1e-6) : null;
+  $('barSub').textContent = (meta && data.translated && meta.pages > S.pages.length)
+    ? ('第 ' + chapterOf(S.chapter) + ' 话 · 译文 ' + S.pages.length + ' / 共 ' + meta.pages + ' 页')
+    : ('第 ' + chapterOf(S.chapter) + ' 话 · ' + S.pages.length + ' 页' +
+       (data.translated ? ' · 中文' : ' · 原文'));
+  buildStage(); bindStage();
+  showPage(Math.min(keep, S.pages.length - 1), true);
+}
+
+function chapterStep(dir) {
+  if (!S.detail) { if (dir === 'lib') goHash('#/'); return; }
+  const chs = S.detail.chapters;
+  const pos = chs.findIndex(c => Math.abs(c.number - S.chapter) < 1e-6);
+  if (dir === 'top') { showPage(0, false); return; }
+  if (dir === 'lib') { goHash('#/'); return; }
+  const target = chs[dir === 'prev' ? pos - 1 : pos + 1];
+  if (!target) { toast('没有更多了'); return; }
+  goHash('#/r/' + encodeURIComponent(S.title) + '/' + target.number + '/1');
+}
+
+function saveProgress() {
+  if (S.online || !S.title) return;
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(() => {
+    fetch('/api/progress', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: S.title, chapter: S.chapter,
+                             page: S.idx + 1, total: S.pages.length })
+    }).catch(() => {});
+    const it = S.lib.find(x => x.title === S.title);
+    if (it) it.progress = { chapter: S.chapter, page: S.idx + 1, at: Date.now() / 1000 };
+  }, 700);
+}
+
+/* ---------------- 目录抽屉 ---------------- */
+function renderDrawer() {
+  const list = $('dwList');
+  $('dwTitle').textContent = S.title;
+  list.innerHTML = (S.detail.chapters || []).map(c =>
+    '<div class="ci' + (Math.abs(c.number - S.chapter) < 1e-6 ? ' on' : '') +
+    '" data-n="' + c.number + '"><span class="no">' + chapterOf(c.number) + '</span>' +
+    '<span>' + c.pages + ' 页</span>' + (c.has_zh ? '<span class="tag">中文</span>' : '') + '</div>'
+  ).join('');
+  list.querySelectorAll('.ci').forEach(el => {
+    el.onclick = () => {
+      closeDrawer();
+      goHash('#/r/' + encodeURIComponent(S.title) + '/' + el.dataset.n + '/1');
+    };
+  });
+  const cur = list.querySelector('.ci.on');
+  if (cur) cur.scrollIntoView({ block: 'center' });
+}
+function openDrawer() { $('drawer').classList.add('on'); $('mask').classList.add('on'); }
+function closeDrawer() { $('drawer').classList.remove('on'); $('mask').classList.remove('on'); }
+
+/* ---------------- 在线直读 ---------------- */
+function openOnlineBox() {
+  $('onlineModal').classList.add('on');
+  $('onlineUrl').value = '';
+  $('onlineUrl').focus();
+}
+async function submitOnline() {
+  const url = $('onlineUrl').value.trim();
+  if (!url) { toast('先粘贴章节地址'); return; }
+  const cookie = $('onlineCookie').value.trim();
+  if (cookie) localStorage.setItem('reader.cookie', cookie);
+  $('onlineModal').classList.remove('on');
+  toast('解析中，稍等…', 4000);
+  goHash('#/o/' + url + '/1');
+}
+
+/* ---------------- 事件绑定 ---------------- */
+$('btnBack').onclick = () => {
+  if (S.online || S.detail) { goHash('#/'); }
+  else history.back();
+};
+$('btnVariant').onclick = () => setVariant(S.variant === 'zh' ? 'src' : 'zh');
+$('btnMode').onclick = () => {
+  const order = ['scroll', 'single', 'double'];
+  setMode(order[(order.indexOf(S.mode) + 1) % order.length]);
+};
+$('btnZoomIn').onclick = () => { S.zoom = Math.min(4, S.zoom + 0.25); applyZoom(); };
+$('btnZoomOut').onclick = () => { S.zoom = Math.max(1, S.zoom - 0.25); applyZoom(); };
+$('btnChapters').onclick = openDrawer;
+$('dwClose').onclick = closeDrawer;
+$('mask').onclick = closeDrawer;
+$('btnFull').onclick = () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  else document.exitFullscreen().catch(() => {});
+};
+$('pgPrev').onclick = prevPage;
+$('pgNext').onclick = nextPage;
+$('pgRange').oninput = e => showPage(Number(e.target.value) - 1, true);
+$('btnOnline').onclick = openOnlineBox;
+$('onlineCancel').onclick = () => $('onlineModal').classList.remove('on');
+$('onlineGo').onclick = submitOnline;
+$('btnReload').onclick = () => { loadLibrary(); toast('已刷新'); };
+$('q').oninput = e => { S.q = e.target.value.trim(); renderGrid(); };
+document.querySelectorAll('.tab').forEach(t => {
+  t.onclick = () => {
+    S.tab = t.dataset.tab;
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+    renderGrid();
+  };
+});
+
+document.addEventListener('keydown', e => {
+  if ($('onlineModal').classList.contains('on')) {
+    if (e.key === 'Enter') submitOnline();
+    if (e.key === 'Escape') $('onlineModal').classList.remove('on');
+    return;
+  }
+  if (!VIEWER.classList.contains('on')) return;
+  const k = e.key;
+  if (k === 'ArrowRight' || k === 'PageDown' || k === ' ') { e.preventDefault(); nextPage(); }
+  else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); prevPage(); }
+  else if (k === 'ArrowDown') { e.preventDefault(); stage.scrollBy({ top: 120 }); }
+  else if (k === 'ArrowUp') { e.preventDefault(); stage.scrollBy({ top: -120 }); }
+  else if (k === 'Home') { e.preventDefault(); showPage(0, true); }
+  else if (k === 'End') { e.preventDefault(); showPage(S.pages.length - 1, true); }
+  else if (k === 'f' || k === 'F') { $('btnFull').click(); }
+  else if (k === 't' || k === 'T') { setVariant(S.variant === 'zh' ? 'src' : 'zh'); }
+  else if (k === 'm' || k === 'M') { $('btnMode').click(); }
+  else if (k === 'Escape') { if (S.detail) goHash('#/'); }
+  else if (k === '[') { chapterStep('prev'); }
+  else if (k === ']') { chapterStep('next'); }
+});
+
+/* ---------------- 启动 ---------------- */
+(function init() {
+  S.mode = localStorage.getItem('reader.mode') || 'scroll';
+  if (['scroll', 'single', 'double'].indexOf(S.mode) < 0) S.mode = 'scroll';
+  $('btnMode').textContent = { scroll: '条漫', single: '单页', double: '双页' }[S.mode];
+  if (!location.hash) history.replaceState(null, '', '#/');
+  route();
+})();
+</script>
+</body>
+</html>

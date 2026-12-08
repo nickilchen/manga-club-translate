@@ -13,11 +13,17 @@
 
 环境变量：
 
-    MANGA_OUT      产物根目录（默认 ./outputs）
-    MANGA_OCR_URL  本地 OCR 服务地址（默认 http://127.0.0.1:8000）
+    MANGA_OUT        产物根目录（默认 ./outputs）
+    MANGA_OCR_URL    本地 OCR 服务地址（默认 http://127.0.0.1:8000）
+    MANGA_OCR_ENGINE 默认引擎：localmt（本机识别+本机翻译）/ local（外部服务）
+                     / llm（本机识别+大模型翻译）/ vision（看图直翻）
+    MANGA_DEVICE     auto / cuda / cpu，控制 OCR 与 NLLB 是否走 GPU
+    MANGA_LLM_*      大模型接口：PROVIDER / BASE / KEY / MODEL / GLOSSARY
 
-安全说明：默认只监听 127.0.0.1。要对外开就自己加认证反代 —— 这个服务没有鉴权，
-谁连上谁就能让服务器去下载和跑 OCR。
+阅读器在 `/reader`，接口在 `/api/library`、`/api/read/*`、`/api/progress`。
+
+安全说明：默认只监听 127.0.0.1。要对外开就自己加认证反代 —— 这个服务没有账号体系，
+只靠 MANGA_TOKEN 口令；谁连上谁就能让服务器去下载和跑 OCR。
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import queue
 import re
 import secrets
 import shutil
+import sys
 import threading
 import time
 import traceback
@@ -45,7 +52,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 import manga18_dl as core
 import manga18_translate as tr
+import manga_gpu
 import manga_pipeline as pipe
+import manga_reader as reader
 
 HERE = Path(__file__).resolve().parent
 OUT_DIR = Path(os.environ.get("MANGA_OUT") or (HERE / "outputs")).resolve()
@@ -185,10 +194,18 @@ JOBS_FILE = OUT_DIR / ".jobs.json"
 
 def _save_jobs() -> None:
     """把任务元数据落盘。重启服务后「刚才跑过什么、产物在哪」还查得到 ——
-    否则一重启就只剩一堆没有出处的文件。日志不存（太长，也没必要）。"""
+    否则一重启就只剩一堆没有出处的文件。日志不存（太长，也没必要）。
+
+    **密钥不落盘**：opts 里可能有 llm_key / api_key / cookie，写进 .jobs.json
+    等于把 Key 明文留在磁盘上（还会被打包进备份）。这里统一剥掉，
+    反正重启后也不可能拿旧 Key 重跑。
+    """
+    secret = ("llm_key", "api_key", "cookie")
     with JOBS_LOCK:
         data = [{"id": j.id, "url": j.url, "title": j.title,
-                 "chapters": j.chapters, "opts": j.opts, "status": j.status,
+                 "chapters": j.chapters,
+                 "opts": {k: v for k, v in (j.opts or {}).items() if k not in secret},
+                 "status": j.status,
                  "stage": j.stage, "done": j.done, "total": j.total,
                  "error": j.error, "created": j.created, "finished": j.finished,
                  "report": j.report}
@@ -242,6 +259,15 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
         overwrite=bool(o.get("overwrite")),
         no_sfx=bool(o.get("no_sfx")),
         pages=o.get("pages") or "",
+        # -- 大模型翻译（engine=llm）--
+        llm_provider=o.get("llm_provider") or "",
+        llm_base=o.get("llm_base") or "",
+        llm_key=o.get("llm_key") or "",
+        llm_model=o.get("llm_model") or "",
+        llm_temperature=float(o.get("llm_temperature") or 0.3),
+        llm_batch=int(o.get("llm_batch") or 24),
+        llm_glossary=o.get("llm_glossary") or "",
+        llm_context=int(o.get("llm_context") or 8),
     )
 
 
@@ -382,7 +408,28 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
         fonts_ok = False
     return {"ocr": ocr, "mt": mt_state, "site": site, "out_dir": OUT_DIR.name,
             "font": font, "fonts_ok": fonts_ok,
+            "gpu": manga_gpu.report(), "llm": _llm_state(),
             "jobs": len(JOBS)}
+
+
+def _llm_state() -> Dict[str, Any]:
+    """大模型配置状态。只看本机配置，不发请求（健康检查要快）。"""
+    try:
+        import manga_llm
+        cfg = manga_llm.load_config({}, provider=os.environ.get("MANGA_LLM_PROVIDER") or "")
+        ok = bool(cfg.base and cfg.model and (cfg.key or cfg.is_local))
+        if ok:
+            detail = f"{cfg.model} @ {cfg.base}" + ("（本机）" if cfg.is_local else "")
+        elif not cfg.base:
+            detail = "还没配置接口地址（设置 → 大模型）"
+        elif not cfg.model:
+            detail = "还没填模型名"
+        else:
+            detail = "还没填 API Key"
+        return {"ok": ok, "detail": detail, "base": cfg.base, "model": cfg.model,
+                "key_set": bool(cfg.key), "local": cfg.is_local}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"大模型模块异常：{type(e).__name__}: {e}"}
 
 
 @app.get("/api/search")
@@ -553,6 +600,150 @@ def api_img(rel: str):
     if not p.is_file():
         raise HTTPException(404, "图片不存在")
     return FileResponse(p)
+
+
+# --------------------------------------------------------------------------
+# 在线阅读
+# --------------------------------------------------------------------------
+# 前端是独立页面 reader.html（书架 + 阅读器），接口都在这儿。
+# 三件事分开：本地书架（已汉化的）、站点直读（不下载）、图片代理（防盗链）。
+
+@app.get("/reader", response_class=HTMLResponse)
+def reader_page():
+    f = HERE / "reader.html"
+    if not f.is_file():
+        return HTMLResponse("<h1>reader.html 丢了</h1>", status_code=500)
+    return HTMLResponse(f.read_text(encoding="utf-8"))
+
+
+@app.get("/api/library")
+def api_library():
+    """书架：产物目录里所有漫画 + 阅读进度。"""
+    try:
+        items = reader.scan_library(OUT_DIR)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"书架扫描失败：{e}")
+    prog = reader.read_progress(OUT_DIR).get("items", {})
+    for it in items:
+        it["progress"] = prog.get(it["title"])
+    return {"items": items, "out_dir": str(OUT_DIR),
+            "progress": prog, "cache": reader.cache_stats()}
+
+
+@app.get("/api/library/{title}")
+def api_library_detail(title: str):
+    try:
+        data = reader.manga_detail(OUT_DIR, title)
+    except reader.ReaderError as e:
+        raise HTTPException(404, str(e))
+    prog = reader.read_progress(OUT_DIR).get("items", {})
+    data["progress"] = prog.get(data["title"])
+    return data
+
+
+@app.get("/api/read/chapter")
+def api_read_chapter(title: str, chapter: float, variant: str = "zh"):
+    """某一话的页清单。variant=zh 优先译文，src 强制原文。"""
+    try:
+        return reader.chapter_pages(OUT_DIR, title, chapter, variant=variant)
+    except reader.ReaderError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/read/online")
+def api_read_online(url: str, cookie: str = "", proxy: str = ""):
+    """在线直读：解析站点章节页，返回经代理的图片地址（不落盘）。"""
+    try:
+        data = reader.online_chapter(url, cookie=cookie, proxy=proxy)
+    except core.SiteError as e:
+        raise HTTPException(502, str(e).splitlines()[0])
+    except reader.ReaderError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"解析失败：{type(e).__name__}: {e}")
+    return data
+
+
+@app.get("/api/proxy")
+def api_proxy(u: str, referer: str = "", cookie: str = ""):
+    """图片代理：站点内页图有防盗链，浏览器直连会 403，只能服务端代取。
+
+    只放行图片、只放行公网地址（见 manga_reader.check_url），不当开放代理用。
+    """
+    try:
+        data, ctype = reader.fetch_image(
+            u, referer=referer or (core.BASE + "/"), cookie=cookie)
+    except reader.ReaderError as e:
+        raise HTTPException(400, str(e))
+    return Response(content=data, media_type=ctype,
+                    headers={"Cache-Control": "public, max-age=86400",
+                             "X-Cache": "mem"})
+
+
+@app.get("/api/progress")
+def api_progress_get():
+    return reader.read_progress(OUT_DIR)
+
+
+@app.post("/api/progress")
+async def api_progress_set(payload: dict):
+    title = (payload.get("title") or "").strip()
+    if not title:
+        raise HTTPException(400, "缺少漫画名")
+    try:
+        item = reader.save_progress(OUT_DIR, title,
+                                    float(payload.get("chapter") or 1),
+                                    int(payload.get("page") or 1),
+                                    int(payload.get("total") or 0))
+    except (reader.ReaderError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "item": item}
+
+
+# --------------------------------------------------------------------------
+# 系统 / 大模型
+# --------------------------------------------------------------------------
+@app.get("/api/system")
+def api_system():
+    """设备与引擎清单：GPU、大模型预设、阅读缓存。设置页和排障都看这个。"""
+    try:
+        import manga_llm
+        presets = [{"key": p.key, "label": p.label, "base": p.base,
+                    "model": p.model, "vision": p.vision, "local": p.local,
+                    "note": p.note, "keys_url": p.keys_url}
+                   for p in manga_llm.PROVIDERS.values()]
+    except Exception:  # noqa: BLE001
+        presets = []
+    return {
+        "gpu": manga_gpu.report(),
+        "llm": _llm_state(),
+        "presets": presets,
+        "engines": ["localmt", "llm", "vision", "ocr", "local", "umi", "paddle", "ppocr"],
+        "reader": reader.cache_stats(),
+        "out_dir": str(OUT_DIR),
+        "site": core.BASE,
+        "python": sys.version.split()[0],
+    }
+
+
+@app.post("/api/llm/test")
+async def api_llm_test(payload: dict):
+    """真连一次大模型：验证地址/Key/模型名。界面「测试连接」用它。"""
+    try:
+        import manga_llm
+    except ImportError as e:
+        raise HTTPException(500, f"缺 manga_llm.py：{e}")
+    cfg = manga_llm.load_config(
+        {k: payload.get(k) for k in
+         ("provider", "base", "key", "model", "temperature", "glossary", "proxy")},
+        provider=payload.get("provider") or "")
+    client = manga_llm.LLMClient(cfg)
+    try:
+        info = client.probe()
+    except manga_llm.LLMError as e:
+        return JSONResponse({"ok": False, "detail": str(e),
+                             "base": cfg.base, "model": cfg.model}, status_code=200)
+    return {"ok": True, **info}
 
 
 # 封面代理：浏览器无法直连 manga18fx.com 这类站点时，
