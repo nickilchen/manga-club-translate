@@ -35,6 +35,7 @@ import argparse
 import json
 import sys
 import threading
+import unicodedata
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -769,13 +770,30 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
     else:
         rows.append(("引擎", True, eng))
 
-    width = max(len(n) for n, _, _ in rows)
+    # 没选 llm 也报一行：不然光看体检结果，根本不知道还有「大模型翻译」这条路。
+    # 打 · 不算失败——没配 key 照样能用规则引擎。
+    if eng != "llm":
+        try:
+            import manga_llm
+            cfg = manga_llm.load_config({}, provider="")
+            ready = bool(cfg.base and cfg.model and (cfg.key or cfg.is_local))
+            rows.append(("大模型翻译（可选）", None,
+                         f"可用：{cfg.model} @ {cfg.provider}" if ready
+                         else "未配置；要用加 --engine llm 并填 MANGA_LLM_KEY"))
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 中文占两格：按字符数 ljust 会把「GPU 加速」和「本地汉化服务」排歪
+    def _w(s: str) -> int:
+        return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+    width = max(_w(n) for n, _, _ in rows)
     bad = 0
     for name, ok, note in rows:
         mark = "√" if ok else ("×" if ok is False else "·")
         if ok is False:
             bad += 1
-        print(f"  {mark} {name.ljust(width)}  {note}")
+        print(f"  {mark} {name}{' ' * (width - _w(name))}  {note}")
     print()
     if bad:
         print(f"{bad} 项没准备好，按上面的提示补一下。")
