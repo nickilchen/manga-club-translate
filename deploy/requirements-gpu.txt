@@ -1,0 +1,15 @@
+# GPU 版 webapp 依赖（配合 deploy/Dockerfile.gpu）
+# 注意：onnxruntime 和 onnxruntime-gpu 不能共存，GPU 镜像里只装后者。
+fastapi>=0.115
+uvicorn[standard]>=0.30
+requests>=2.31
+beautifulsoup4>=4.12
+lxml>=5.0
+
+# OCR / 离线翻译推理
+onnxruntime-gpu>=1.17
+rapidocr-onnxruntime>=1.3
+opencv-python-headless>=4.8
+pillow>=10.0
+numpy>=1.24
+tokenizers>=0.15

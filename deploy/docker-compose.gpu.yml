@@ -1,0 +1,79 @@
+name: manga-club-translate-gpu
+
+# GPU 版：OCR + 离线翻译都走 CUDA，可选再起一个 Ollama 跑本机大模型。
+#
+# 前置：宿主机装 NVIDIA 驱动（>=525）+ nvidia-container-toolkit，`nvidia-smi` 能出卡。
+# 启动：
+#   docker compose -f deploy/docker-compose.gpu.yml up -d --build
+#   docker compose -f deploy/docker-compose.gpu.yml --profile llm up -d   # 连 Ollama 一起
+#
+# 验证卡有没有被用上：
+#   docker exec manga-webapp python -c "import manga_gpu;print(manga_gpu.describe())"
+
+services:
+  # ---------- Web 控制台 + 阅读器（自带 OCR/翻译，需要 GPU） ----------
+  webapp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.gpu
+    image: manga-club-webapp:gpu
+    container_name: manga-webapp
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      MANGA_TOKEN: "${MANGA_TOKEN:-}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_OUT: "/data/outputs"
+      MANGA_DEVICE: "cuda"
+      # NLLB 显存上限（MB）。24G 卡给 2G 足够；8G 卡建议 1536，避免和别的服务抢
+      MANGA_NLLB_GPU_MEM_MB: "${NLLB_GPU_MEM_MB:-2048}"
+      # 大模型：留空就用离线 NLLB；用 Ollama 时配合 --profile llm 打开下面两行
+      MANGA_LLM_PROVIDER: "${MANGA_LLM_PROVIDER:-}"
+      MANGA_LLM_BASE: "${MANGA_LLM_BASE:-}"
+      MANGA_LLM_KEY: "${MANGA_LLM_KEY:-}"
+      MANGA_LLM_MODEL: "${MANGA_LLM_MODEL:-}"
+      MANGA_LLM_GLOSSARY: "${MANGA_LLM_GLOSSARY:-}"
+    volumes:
+      - ../outputs:/data/outputs
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)'
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  # ---------- 本机大模型（可选） ----------
+  # 7B 模型在 4090 上约 60~80 token/s，翻译一页几十条不到 2 秒，且不花钱。
+  # 首次启动后拉模型：docker exec -it manga-ollama ollama pull qwen2.5:7b
+  ollama:
+    image: ollama/ollama:latest
+    container_name: manga-ollama
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+    environment:
+      OLLAMA_KEEP_ALIVE: "30m"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+    profiles: ["llm"]
+
+volumes:
+  ollama:

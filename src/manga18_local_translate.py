@@ -261,18 +261,39 @@ class LocalTranslator:
                 import numpy as np  # noqa: F401
                 import onnxruntime as ort
                 from tokenizers import Tokenizer
+                import manga_gpu
                 opts = ort.SessionOptions()
                 opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-                providers = ["CPUExecutionProvider"]
+                # 有可用 GPU 就把 CUDA 放第一位；没装 onnxruntime-gpu 时这里
+                # 返回的只有 CPU，和以前行为一致。显存上限默认不限（NLLB-600M
+                # 量化后约 1.2GB），可用 MANGA_NLLB_GPU_MEM_MB 给共享卡留余量。
+                try:
+                    mem = int(os.environ.get("MANGA_NLLB_GPU_MEM_MB") or 0)
+                except ValueError:
+                    mem = 0
+                providers = manga_gpu.onnx_providers(gpu_mem_limit_mb=mem)
+                if not manga_gpu.use_gpu():
+                    opts.intra_op_num_threads = manga_gpu.cpu_threads(8)
                 self._tk = Tokenizer.from_file(str(MODEL_DIR / "tokenizer.json"))
-                self._enc = ort.InferenceSession(
-                    str(MODEL_DIR / "onnx" / "encoder_model_quantized.onnx"),
-                    opts, providers=providers)
-                self._dec = ort.InferenceSession(
-                    str(MODEL_DIR / "onnx" / "decoder_model_quantized.onnx"),
-                    opts, providers=providers)
+                enc_path = str(MODEL_DIR / "onnx" / "encoder_model_quantized.onnx")
+                dec_path = str(MODEL_DIR / "onnx" / "decoder_model_quantized.onnx")
+                try:
+                    self._enc = ort.InferenceSession(enc_path, opts, providers=providers)
+                    self._dec = ort.InferenceSession(dec_path, opts, providers=providers)
+                except Exception as e:  # noqa: BLE001
+                    # CUDA EP 建会话失败（cuDNN 版本不匹配最常见）不该让整章崩：
+                    # 退回 CPU 继续翻，只在日志里说清楚。
+                    if manga_gpu.use_gpu():
+                        self.log(f"  ! GPU 会话创建失败（{type(e).__name__}: {e}），改用 CPU")
+                        self._enc = ort.InferenceSession(enc_path, opts,
+                                                         providers=["CPUExecutionProvider"])
+                        self._dec = ort.InferenceSession(dec_path, opts,
+                                                         providers=["CPUExecutionProvider"])
+                    else:
+                        raise
                 self._tgt_id = self._tk.token_to_id(TGT_LANG)
-                self.log(f"  · 离线翻译引擎就绪（NLLB-600M ONNX → {TGT_LANG}）")
+                self.log(f"  · 离线翻译引擎就绪（NLLB-600M ONNX → {TGT_LANG}）"
+                         f" · {manga_gpu.describe()}")
                 return True
             except Exception as e:  # noqa: BLE001
                 self.log(f"  ! 加载离线翻译模型失败：{type(e).__name__}: {e}")

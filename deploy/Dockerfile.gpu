@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1
+# GPU 版 webapp 镜像：OCR（RapidOCR）与离线翻译（NLLB）都跑 CUDA。
+#
+# 为什么基于 pytorch 镜像而不是 python:slim + 手动装 CUDA：
+# onnxruntime-gpu 要求 CUDA/cuDNN 的主版本和它编译时一致（1.17+ 是 CUDA 12 + cuDNN 9），
+# 手装这三个东西的版本对齐全靠运气。pytorch 官方 runtime 镜像已经把这一套配好，
+# 体积大一点（~3GB），但省掉 90% 的「CUDA EP 加载失败」问题。
+#
+# 从仓库根目录构建：
+#   docker build -f deploy/Dockerfile.gpu -t manga-club-webapp:gpu .
+# 需要宿主机装好 NVIDIA 驱动 + nvidia-container-toolkit。
+FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    MANGA_DEVICE=cuda
+
+WORKDIR /app
+
+COPY deploy/requirements-gpu.txt ./
+RUN pip install --no-cache-dir -r requirements-gpu.txt
+
+# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）
+COPY src/webapp.py src/webui.html src/reader.html \
+     src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py \
+     src/manga18_freetrans.py src/manga18_ocr.py src/manga18_local_translate.py \
+     src/manga_llm.py src/manga_gpu.py src/manga_reader.py ./
+
+ENV MANGA_OUT=/data/outputs \
+    MANGA_OCR_URL=http://ocr:8000 \
+    MANGA_BASE=https://manga18fx.com
+
+RUN mkdir -p /data/outputs
+VOLUME ["/data/outputs"]
+
+EXPOSE 8080
+
+# 探活顺便把 GPU 状态打进容器日志：docker logs 一眼能看出卡有没有被用上
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)' || exit 1
+
+CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "8080"]

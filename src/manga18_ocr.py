@@ -743,6 +743,19 @@ class OcrEngine:
             kw["rec_model_path"] = rec
             self.log(f"  · 识别模型：{Path(rec).name}（语种 {lang}）")
 
+        # 有可用 GPU 就打开 CUDA（RapidOCR 1.4 的开关是 det_use_cuda/rec_use_cuda）。
+        # 没装 onnxruntime-gpu 时 use_gpu() 为假，这里一个参数都不加，行为和以前一致。
+        # 检测/识别都上卡：漫画一页通常 1~3 秒，4090 上能压到 0.3 秒左右。
+        try:
+            import manga_gpu
+            if manga_gpu.use_gpu():
+                kw["det_use_cuda"] = True
+                kw["rec_use_cuda"] = True
+                kw["cls_use_cuda"] = True
+                self.log(f"  · OCR 使用 GPU（{manga_gpu.detect().name}）")
+        except Exception as e:  # noqa: BLE001
+            self.log(f"  · GPU 检测跳过（{type(e).__name__}: {e}）")
+
         try:
             return RapidOCR(**kw)
         except Exception as e:  # noqa: BLE001

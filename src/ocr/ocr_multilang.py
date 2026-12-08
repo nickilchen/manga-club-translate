@@ -80,6 +80,17 @@ class MultiLangOCR:
         with open(cfg_path, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f)
         cfg = copy.deepcopy(cfg)
+        # GPU：容器里用 --gpus all + onnxruntime-gpu 时，把 MANGA_DEVICE=cuda
+        # （或 OCR_USE_CUDA=1）传给服务即可；没装 CUDA 版 ORT 时 RapidOCR 会
+        # 自己回落到 CPU，不会因为这一行崩掉。
+        use_cuda = (os.environ.get("MANGA_DEVICE", "").strip().lower() == "cuda"
+                    or os.environ.get("OCR_USE_CUDA", "").strip().lower()
+                    in ("1", "true", "yes", "on"))
+        for sec in ("Det", "Cls", "Rec"):
+            if sec in cfg:
+                cfg[sec]["use_cuda"] = bool(use_cuda)
+        if use_cuda:
+            log.info("OCR 请求 CUDA（onnxruntime-gpu 未装时会自动回落 CPU）")
         # model_path 用绝对路径（update_model_path 用 root_dir/ 拼接，绝对路径会覆盖）
         cfg["Det"]["model_path"] = os.path.join(RAPID_PKG.__path__[0], "models/ch_PP-OCRv4_det_infer.onnx")
         cfg["Cls"]["model_path"] = os.path.join(RAPID_PKG.__path__[0], "models/ch_ppocr_mobile_v2.0_cls_infer.onnx")
