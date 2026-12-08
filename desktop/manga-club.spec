@@ -8,13 +8,19 @@ src = '../src'
 # collect_all 把它们的 datas / binaries / hiddenimports 一并收进来，缺一就跑不起来。
 ocr_datas, ocr_binaries, ocr_hidden = collect_all('rapidocr_onnxruntime')
 ort_datas, ort_binaries, ort_hidden = collect_all('onnxruntime')
+# RapidOCR 强依赖 opencv(cv2)/shapely/pyclipper 的原生扩展：
+# import rapidocr_onnxruntime 会立刻 import cv2，缺它 have_engine() 直接返回 False，
+# 界面就会报“内置 OCR 引擎未装”。这三个必须显式 collect，且绝不能进 excludes。
+cv2_datas, cv2_binaries, cv2_hidden = collect_all('cv2')
+shp_datas, shp_binaries, shp_hidden = collect_all('shapely')
+pc_datas, pc_binaries, pc_hidden = collect_all('pyclipper')
 # 离线翻译：tokenizers 带 Rust 原生扩展，必须 collect；onnxruntime 已含在上面
 tok_datas, tok_binaries, tok_hidden = collect_all('tokenizers')
 
 a = Analysis(
     ['main.py'],
     pathex=[src],
-    binaries=ocr_binaries + ort_binaries + tok_binaries,
+    binaries=ocr_binaries + ort_binaries + tok_binaries + cv2_binaries + shp_binaries + pc_binaries,
     # 把核心模块和 WebUI 作为数据打包，运行时通过 sys._MEIPASS 找到
     datas=[
         (src + '/webapp.py', '.'),
@@ -28,7 +34,7 @@ a = Analysis(
         (src + '/manga18_ppocr.py', '.'),
         (src + '/manga_ocr_bridge.py', '.'),
         (src + '/manga_pipeline.py', '.'),
-    ] + ocr_datas + ort_datas + tok_datas,
+    ] + ocr_datas + ort_datas + tok_datas + cv2_datas + shp_datas + pc_datas,
     hiddenimports=[
         'webview',
         'webview.platforms.win32',
@@ -48,12 +54,13 @@ a = Analysis(
         'requests',
         'multiprocessing',
         'multiprocessing.spawn',
-    ] + collect_submodules('uvicorn') + ocr_hidden + ort_hidden + tok_hidden,
+    ] + collect_submodules('uvicorn') + ocr_hidden + ort_hidden + tok_hidden + cv2_hidden + shp_hidden + pc_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    # 排除用不到的大依赖，控制体积：这些属于在线 OCR / VLM 路线，内置引擎用不上
-    excludes=['torch', 'transformers', 'cv2', 'paddleocr', 'argostranslate'],
+    # 排除用不到的大依赖，控制体积：这些属于在线 OCR / VLM 路线，内置引擎用不上。
+    # 注意：cv2/opencv 绝不能排除——内置 RapidOCR 的 import 链强依赖它。
+    excludes=['torch', 'transformers', 'paddleocr', 'argostranslate'],
     noarchive=False,
 )
 
