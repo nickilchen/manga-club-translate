@@ -11,7 +11,10 @@ from __future__ import annotations
 import app
 
 
-def _patch_env(monkeypatch, *, venv: bool, worker: bool, weights: bool, tmp_path):
+def _patch_env(monkeypatch, *, venv: bool, worker: bool, weights: bool, tmp_path,
+               tf_ver="4.57.1"):
+    # 版本探测结果用缓存注入，避免真起子进程；None=让探测走文件检查后认为缺件
+    monkeypatch.setattr(app, "_HQ_PROBE_CACHE", (True, tf_ver))
     monkeypatch.setattr(app, "VL_PY", str(tmp_path / "venv" / "python"))
     monkeypatch.setattr(app, "VL_WORKER", str(tmp_path / "vl_worker.py"))
     base = tmp_path / "ocr"

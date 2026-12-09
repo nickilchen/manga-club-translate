@@ -93,7 +93,38 @@ def install_translation_models(force_nllb: bool = False):
 
 
 def install_vlm():
+    """下载漫画 VLM 权重，并搭好配套的 transformers 4.57 隔离环境。
+
+    模型自带自定义代码（auto_map）要求 transformers 4.57.x，和主环境的 5.x
+    不兼容；用 --system-site-packages 复用已有的 torch，只在 venv 里覆盖
+    transformers 与 huggingface-hub。用官方源 + --no-deps，避免依赖解析卡死。
+    """
     download("jzhang533/PaddleOCR-VL-For-Manga", MODELS / "vl_manga")
+
+    import subprocess
+    import sys
+    venv = BASE / ".vlvenv"
+    vpy = venv / "bin" / "python"
+    if sys.platform == "win32":
+        vpy = venv / "Scripts" / "python.exe"
+    if not vpy.is_file():
+        print(f"\n>>> 建 VLM 专用环境 {venv}")
+        subprocess.run([sys.executable, "-m", "venv", "--system-site-packages",
+                        str(venv)], check=True)
+    ok = False
+    try:
+        out = subprocess.run(
+            [str(vpy), "-c", "import transformers;print(transformers.__version__)"],
+            capture_output=True, text=True)
+        ok = out.returncode == 0 and out.stdout.strip().startswith("4.")
+    except Exception:  # noqa: BLE001
+        pass
+    if not ok:
+        print(">>> 安装 transformers==4.57.1 + huggingface-hub==0.36.0（官方源）")
+        subprocess.run([str(vpy), "-m", "pip", "install", "--no-deps",
+                        "-i", "https://pypi.org/simple",
+                        "transformers==4.57.1", "huggingface-hub==0.36.0"], check=True)
+    print("VLM 专用环境就绪。")
 
 
 def main():

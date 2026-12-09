@@ -373,6 +373,9 @@ def recognize(data: bytes, render_image: bool = False, lang: str = None, skip_tr
 
 
 # --------------------------- API 路由 ---------------------------
+_HQ_PROBE_CACHE = None
+
+
 def _hq_probe() -> tuple:
     """真实探测极致精度（VLM）能否使用。
 
@@ -392,6 +395,27 @@ def _hq_probe() -> tuple:
     if missing:
         return (f"未安装（缺 {'、'.join(missing)}）——极致精度不可用，"
                 f"请用标准模式或 engine=llm", False)
+
+    # 文件齐了还要确认 venv 里的 transformers 是 4.x（5.x 与模型自定义代码不兼容）。
+    # 起一次子进程查版本，结果缓存住，别每次 health 都付这个开销。
+    global _HQ_PROBE_CACHE
+    if _HQ_PROBE_CACHE is None:
+        ver = ""
+        try:
+            import subprocess
+            out = subprocess.run(
+                [VL_PY, "-c",
+                 "import transformers;print(transformers.__version__)"],
+                capture_output=True, text=True, timeout=25)
+            ver = out.stdout.strip().splitlines()[-1] if out.returncode == 0 else ""
+        except Exception:  # noqa: BLE001
+            ver = ""
+        major = ver.split(".")[0] if ver else ""
+        _HQ_PROBE_CACHE = (major == "4", ver)
+    ok, ver = _HQ_PROBE_CACHE
+    if not ok:
+        return (f"VLM 环境不兼容：.vlvenv 的 transformers={ver or '未知'}，"
+                f"模型需 4.57.x——请重装 .vlvenv", False)
     return ("PaddleOCR-VL-For-Manga (漫画专用 VLM, CPU bf16)", True)
 
 
@@ -476,8 +500,13 @@ def _prefer_vlm(vlm_text: str, ppc_text: str, lang: str) -> bool:
     return True
 
 
-def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
-    """先用 PP-OCR 定位气泡，再逐气泡送 VLM 精识别，最后翻译+汉化。"""
+def _hq_job(task_id: str, data: bytes, render: bool, lang: str = "",
+            translate: bool = True):
+    """先用 PP-OCR 定位气泡，再逐气泡送 VLM 精识别，最后翻译+汉化。
+
+    translate=False 时只回 VLM 识别的原文（translated 留空），供客户端用
+    更强的翻译引擎（如大模型）来翻 —— 这是「最高准确率」档的识别层。
+    """
     st = HQ_TASKS[task_id]
     try:
         st["status"] = "running"
@@ -551,11 +580,16 @@ def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
             else:
                 b["src"] = "ppc"
 
-        st["stage"] = "翻译"
-        from translator import translate_batch
-        tr = translate_batch([b["text"] for b in bubbles], src_lang=lang)
-        for b, z in zip(bubbles, tr):
-            b["translated"] = _clean_zh(z)
+        if translate:
+            st["stage"] = "翻译"
+            from translator import translate_batch
+            tr = translate_batch([b["text"] for b in bubbles], src_lang=lang)
+            for b, z in zip(bubbles, tr):
+                b["translated"] = _clean_zh(z)
+        else:
+            st["stage"] = "识别完成（译文交给客户端）"
+            for b in bubbles:
+                b["translated"] = ""
 
         result = dict(base)
         result["bubbles"] = bubbles
@@ -563,7 +597,7 @@ def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
         result["translated"] = "\n".join(b.get("translated", "") for b in bubbles)
         result["hq"] = True
 
-        if render:
+        if render and translate:
             st["stage"] = "汉化出图"
             try:
                 from hanify import hanify_image
@@ -585,9 +619,11 @@ def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
 
 
 @app.post("/ocr/hq")
-async def ocr_hq(file: UploadFile = File(...), render: bool = True, lang: str = ""):
+async def ocr_hq(file: UploadFile = File(...), render: bool = True, lang: str = "",
+                 translate: bool = True):
     """高精度模式：逐气泡用漫画专用 VLM 精识别（较慢，异步任务）。
     返回 task_id，轮询 /ocr/hq/{task_id} 获取进度与结果。
+    translate=0：只回识别原文，译文交给客户端大模型（最高准确率档）。
     """
     # 缺依赖时当场拒绝，别让用户白等十几秒定位气泡才看到失败
     if not os.path.isfile(VL_PY) or not os.path.isfile(VL_WORKER):
@@ -603,7 +639,7 @@ async def ocr_hq(file: UploadFile = File(...), render: bool = True, lang: str = 
     tid = uuid.uuid4().hex[:12]
     HQ_TASKS[tid] = {"status": "queued", "stage": "排队中", "done": 0, "total": 0,
                      "created": time.time()}
-    threading.Thread(target=_hq_job, args=(tid, data, render, lang), daemon=True).start()
+    threading.Thread(target=_hq_job, args=(tid, data, render, lang, translate), daemon=True).start()
     return {"success": True, "task_id": tid, "poll": f"/ocr/hq/{tid}"}
 
 
