@@ -19,7 +19,21 @@ BASE = Path(__file__).resolve().parent
 MODELS = BASE / "models"
 
 
-def download(repo_id: str, local_dir: Path, allow_patterns=None):
+def verify_model_file(path: Path) -> bool:
+    """校验 PyTorch 旧格式 .bin 的 zip CRC——断流下载经常「大小对、内容坏」。"""
+    if not path.is_file() or path.stat().st_size == 0:
+        return False
+    if path.suffix != ".bin":
+        return True
+    try:
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except Exception:
+        return False
+
+
+def download(repo_id: str, local_dir: Path, allow_patterns=None, force_download=False):
     try:
         from huggingface_hub import snapshot_download
     except ImportError:
@@ -32,6 +46,7 @@ def download(repo_id: str, local_dir: Path, allow_patterns=None):
         local_dir=str(local_dir),
         allow_patterns=allow_patterns,
         max_workers=2,
+        force_download=force_download,
     )
     print(f"    完成：{repo_id}", flush=True)
 
@@ -62,9 +77,19 @@ def install_ocr_models():
     shutil.rmtree(cache, ignore_errors=True)
 
 
-def install_translation_models():
+def install_translation_models(force_nllb: bool = False):
     download("Helsinki-NLP/opus-mt-en-zh", MODELS / "opus-mt-en-zh")
-    download("facebook/nllb-200-distilled-600M", MODELS / "nllb-200-distilled-600M")
+    if force_nllb:
+        # huggingface_hub 的断点续传会保留坏字节；大小对了也不代表能加载。
+        # 强制重下时先删掉本地权重，让它从 0 开始拿。
+        bad = MODELS / "nllb-200-distilled-600M" / "pytorch_model.bin"
+        if bad.exists():
+            print(f"    删除待重下：{bad}")
+            bad.unlink()
+        download("facebook/nllb-200-distilled-600M",
+                 MODELS / "nllb-200-distilled-600M", force_download=True)
+    else:
+        download("facebook/nllb-200-distilled-600M", MODELS / "nllb-200-distilled-600M")
 
 
 def install_vlm():
@@ -75,7 +100,18 @@ def main():
     parser = argparse.ArgumentParser(description="下载漫画 OCR 翻译服务所需模型")
     parser.add_argument("--with-vlm", action="store_true", help="同时下载极致精度 VLM 模型（额外约 1.8GB）")
     parser.add_argument("--ocr-only", action="store_true", help="只下载 OCR 模型，不下载翻译模型")
+    parser.add_argument("--force-nllb", action="store_true",
+                        help="强制重新下载 NLLB 权重（译文为空/乱码时用它修）")
+    parser.add_argument("--verify", action="store_true", help="只校验已下载模型，不下载")
     args = parser.parse_args()
+
+    if args.verify:
+        nllb_bin = MODELS / "nllb-200-distilled-600M" / "pytorch_model.bin"
+        ok = verify_model_file(nllb_bin)
+        print(f"NLLB 权重校验：{'通过' if ok else '损坏 —— 请跑 --force-nllb'}")
+        if not ok:
+            raise SystemExit(1)
+        return
 
     if not (MODELS / "v5_server" / "rec.onnx").exists() or not (MODELS / "v5_korean" / "rec.onnx").exists():
         install_ocr_models()
@@ -83,10 +119,14 @@ def main():
         print("OCR 模型已存在，跳过。")
 
     if not args.ocr_only:
-        if not (MODELS / "opus-mt-en-zh").exists():
-            install_translation_models()
+        nllb_bin = MODELS / "nllb-200-distilled-600M" / "pytorch_model.bin"
+        if args.force_nllb or not (MODELS / "opus-mt-en-zh").exists() or not verify_model_file(nllb_bin):
+            if nllb_bin.exists() and not verify_model_file(nllb_bin) and not args.force_nllb:
+                print("NLLB 权重校验失败（下载可能中断），自动重下……")
+                args.force_nllb = True
+            install_translation_models(force_nllb=args.force_nllb)
         else:
-            print("翻译模型目录已存在，跳过（如需重下请删除对应目录）。")
+            print("翻译模型目录已存在且校验通过，跳过。")
 
     if args.with_vlm and not (MODELS / "vl_manga" / "model.safetensors").exists():
         install_vlm()

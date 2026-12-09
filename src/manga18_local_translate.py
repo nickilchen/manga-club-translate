@@ -85,6 +85,25 @@ def _resolve_model_dir() -> Path:
 MODEL_DIR = _resolve_model_dir()
 
 
+def _source_tag(src: str, sample: str = "") -> str:
+    """把调用方给的语种映射到 NLLB 标签。
+
+    旧版任何不认识的值（最常见的是 "auto"）都当英文处理，韩文气泡于是被
+    按 eng_Latn 编码再翻中文，出来的基本是乱码。现在按文本里的文字自己判：
+    谚文 → kor_Hang，假名 → jpn_Jpan，汉字 → zho_Hans，其它才回英文。
+    """
+    tag = SRC_LANG.get((src or "").strip().lower())
+    if tag:
+        return tag
+    if any("\uac00" <= c <= "\ud7af" or "\u1100" <= c <= "\u11ff" for c in sample):
+        return SRC_LANG["ko"]
+    if any("\u3040" <= c <= "\u30ff" for c in sample):
+        return SRC_LANG["ja"]
+    if any("\u4e00" <= c <= "\u9fff" for c in sample):
+        return SRC_LANG["zh"]
+    return SRC_LANG["en"]
+
+
 def _url_candidates(rel: str) -> List[str]:
     """国内多源：ModelScope 双域名 + 可选自定义镜像。"""
     urls = [
@@ -307,9 +326,10 @@ class LocalTranslator:
         if not self._ensure_ready():
             return list(texts)
         import numpy as np
-        src_tag = SRC_LANG.get((src or "").strip().lower(), "eng_Latn")
+        src_given = (src or "").strip().lower()
         out: List[str] = []
         for text in texts:
+            src_tag = _source_tag(src_given, text)
             if not text or not text.strip():
                 out.append(text)
                 continue

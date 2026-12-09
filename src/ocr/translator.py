@@ -143,6 +143,15 @@ def _init_nllb():
         _nllb_mdl = AutoModelForSeq2SeqLM.from_pretrained(NLLB_DIR)
         _nllb_mdl.eval()
         _init_done["nllb"] = True
+        # 权重下载中断时 PyTorch 旧格式 bin 可能仍能「加载成功」，但个别层是坏的：
+        # 实测 decoder 最后一层 LayerNorm 全零，生成永远是空串——韩语看着像没翻出来。
+        # 加载完立刻跑一句已知短句，空结果就直接判引擎不可用，别让整本书静默丢译文。
+        probe = _generate_nllb(["안녕하세요."], "ko")
+        if not probe or not probe[0].strip():
+            log.error("NLLB 权重疑似损坏：测试句翻译结果为空。"
+                      "请删除 models/nllb-200-distilled-600M 后重新下载（download_models.py --force-nllb）。")
+            _nllb_mdl = None
+            return False
         log.info("NLLB-200 加载完成")
         return True
     except Exception as e:
@@ -186,6 +195,40 @@ def _translate_en(texts):
         return out
 
 
+def _clean_mt_input(text: str) -> str:
+    """气泡文本送进 NLLB 前的清洗：换行在韩文里是断词点，直接喂会拆坏句子。"""
+    s = (text or "").replace("\r", " ").replace("\n", " ").strip()
+    s = re.sub(r"\s{2,}", " ", s)
+    return s
+
+
+def _generate_nllb(texts, src_lang):
+    """假定模型已加载，直接生成。供正式翻译和加载自检共用。"""
+    import torch
+    tgt = NLLB_LANGS["zh"]
+    #  transformers 4.x 里 src_lang 属性会在编码时自动补语言标签；
+    #  5.x 的 TokenizersBackend 不再这么做，必须手动补，否则源语言 token 缺失，
+    #  模型把韩文当无语种文本处理，译文乱成一团。
+    tag = NLLB_LANGS[src_lang]
+    _nllb_tk.src_lang = tag
+    cleaned = [_clean_mt_input(t) for t in texts]
+    enc = _nllb_tk(cleaned, return_tensors="pt", padding=True, truncation=True, max_length=192)
+    tag_id = _nllb_tk.convert_tokens_to_ids(tag)
+    if enc["input_ids"].shape[1] == 0 or enc["input_ids"][0][0].item() != tag_id:
+        enc["input_ids"] = torch.cat([
+            torch.full((enc["input_ids"].shape[0], 1), tag_id, dtype=torch.long),
+            enc["input_ids"]], dim=1)
+        enc["attention_mask"] = torch.cat([
+            torch.ones((enc["attention_mask"].shape[0], 1), dtype=torch.long),
+            enc["attention_mask"]], dim=1)
+    bos = _nllb_tk.convert_tokens_to_ids(tgt)
+    with torch.no_grad():
+        gen = _nllb_mdl.generate(**enc, forced_bos_token_id=bos, max_length=192,
+                                 num_beams=4, early_stopping=True)
+    res = _nllb_tk.batch_decode(gen, skip_special_tokens=True)
+    return [r.strip() for r in res]
+
+
 def _translate_nllb(texts, src_lang):
     """日/韩 → 中文（NLLB-200）。"""
     out = list(texts)
@@ -193,17 +236,8 @@ def _translate_nllb(texts, src_lang):
         return out
     if not _init_nllb():
         return out
-    import torch
     try:
-        tgt = NLLB_LANGS["zh"]
-        _nllb_tk.src_lang = NLLB_LANGS[src_lang]
-        enc = _nllb_tk(texts, return_tensors="pt", padding=True, truncation=True, max_length=192)
-        bos = _nllb_tk.convert_tokens_to_ids(tgt)
-        with torch.no_grad():
-            gen = _nllb_mdl.generate(**enc, forced_bos_token_id=bos, max_length=192,
-                                     num_beams=4, early_stopping=True)
-        res = _nllb_tk.batch_decode(gen, skip_special_tokens=True)
-        return [r.strip() for r in res]
+        return _generate_nllb(texts, src_lang)
     except Exception as e:
         log.warning(f"NLLB 翻译失败: {e}")
         return out
@@ -235,6 +269,12 @@ def translate_batch(texts, src_lang=None):
     else:
         res = src
     for i, zh in zip(todo, res):
+        if src_lang == "ko":
+            try:
+                from ko_fix import fix_korean_translation
+                zh = fix_korean_translation(texts[i], zh)
+            except Exception as e:  # noqa: BLE001
+                log.warning(f"韩语译文后处理跳过: {e}")
         out[i] = zh
     return out
 
