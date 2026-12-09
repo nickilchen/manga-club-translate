@@ -20,7 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "src"
-for p in (str(SRC), str(ROOT / "tests")):
+for p in (str(SRC), str(SRC / "ocr"), str(ROOT / "tests")):
     if p not in sys.path:
         sys.path.insert(0, p)
 

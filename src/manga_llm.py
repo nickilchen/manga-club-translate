@@ -539,6 +539,15 @@ SYSTEM_PROMPT = """你是资深漫画汉化组译者，把漫画对白翻成{tar
 - 认不清或无意义的碎片（单个符号、页码）返回空字符串 ""。
 - 译文里不要出现换行符。"""
 
+# 韩漫最容易翻车的地方：一是敬语/半语一律翻成同一个语气，二是称呼直接音译，
+# 三是把 OCR 断行当断句。只在 lang=ko 时追加，不污染英日漫的提示词。
+KOREAN_HINT = """韩语专项要求：
+- 존댓말（敬语）用自然中文敬体，「하세요/습니다」不要硬翻成「您」；반말（半语、平语）用简短口语，别擅自加敬称。
+- 称呼按关系意译：오빠/언니/누나/형 译「哥哥/姐姐」，선배 译「前辈」，아저씨/아줌마 译「大叔/大婶」；名字才音译。
+- 「야/어이/세상에/헐」之类语气词译成「喂/喂喂/天哪/靠」，不要留韩文或逐字直译。
+- 韩语常省略主语，中文也别硬补「我/你」；OCR 断行造成的半句要按同一句理解。
+- 拟声词（우와/쿵/툭）译成中文漫画音效，保留感叹号与破折号。"""
+
 USER_TMPL = """源语言：{lang}
 本页共 {n} 条，请逐条翻译：
 {lines}"""
@@ -651,6 +660,8 @@ class LLMTranslator:
         user = USER_TMPL.format(lang=src if src in ("en", "ko", "ja", "zh") else "auto",
                                 n=len(batch), lines=lines)
         extra = self._extra_prompt()
+        if src == "ko":
+            extra = (extra + "\n" + KOREAN_HINT) if extra else KOREAN_HINT
         if extra:
             user += "\n\n" + extra
 
