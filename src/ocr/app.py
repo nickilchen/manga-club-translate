@@ -171,6 +171,27 @@ def _normalize_result(raw: Any):
     return lines, elapsed
 
 
+def _is_watermark_text(text: str) -> bool:
+    """站点水印/页码：不该送进翻译，更不该被烧进成品图。
+
+    判定很保守：只有「完全没有谚文/假名/汉字」且命中站点词，或整串是数字标点
+    时才丢。韩文台词里偶尔出现英文单词不受影响。
+    """
+    s = (text or "").strip()
+    if not s:
+        return True
+    if re.fullmatch(r"[\d\W_]+", s):
+        return True
+    if re.search(r"www\.|\.com\b|\.net\b|\.org\b|https?://", s, re.I):
+        return True
+    has_cjk = bool(re.search(r"[\u3040-\u30ff\uac00-\ud7af\u4e00-\u9fff]", s))
+    if not has_cjk and re.search(
+            r"manga|manhwa|webtoon|scanlat|scan|raw|team|chapter|page|"
+            r"proofread|transl|upload|edit", s, re.I):
+        return True
+    return False
+
+
 def _group_by_bubbles(lines):
     """把检测行按'气泡/段落'聚合成完整句子。
     规则：按 y 排序；相邻行若纵向间距小于行高的 1.6 倍，
@@ -240,11 +261,13 @@ def recognize(data: bytes, render_image: bool = False, lang: str = None, skip_tr
     h, w = img.shape[:2]
 
     # --- 语种检测 + 选识别引擎 ---
-    if lang is None:
-        lang = engine.detect_language(data)
+    # 环境变量 OCR_LANG 给整站兜底（韩漫站可一次性设 ko），请求参数 lang 最高优先级
+    hint = (lang or os.environ.get("OCR_LANG", "")).strip().lower()
+    lang = engine.detect_language(data, hint=hint) if hint else engine.detect_language(data)
     rec_engine = engine.get_engine(lang)
     log.info(f"识别语种={lang}, 使用引擎={lang}")
     is_en = (lang == "en")
+    is_ko = (lang == "ko")
 
     # 每块目标高度：约为宽度 1.3 倍，兼顾文字清晰度与上下文；重叠区避免切断行
     slice_h = int(min(max(w * 1.3, 480), 1200))
@@ -285,13 +308,21 @@ def recognize(data: bytes, render_image: bool = False, lang: str = None, skip_tr
         all_lines = lines
         total_elapsed = float(elapsed or 0)
 
+    all_lines = [l for l in all_lines if not _is_watermark_text(l["text"])]
     bubbles = _group_by_bubbles(all_lines)
     for b in bubbles:
         raw = b["text"]
         b["text_raw"] = raw
-        # 词间空格恢复只对英文做（日韩文字不需要，反而会拆坏）
-        b["text"] = _fix_english_spaces(raw) if is_en else raw
-        b["lines"] = [_fix_english_spaces(x) for x in b["lines"]] if is_en else b["lines"]
+        if is_en:
+            # 词间空格恢复只对英文做（日韩文字不需要，反而会拆坏）
+            b["text"] = _fix_english_spaces(raw)
+            b["lines"] = [_fix_english_spaces(x) for x in b["lines"]]
+        elif is_ko:
+            # 韩文按「上一行是否以标点结束」决定要不要补空格，别把两个词连成一个
+            from ocr_multilang import join_korean_lines, normalize_korean
+            b["text_raw"] = join_korean_lines(b["lines"])
+            b["text"] = b["text_raw"]
+            b["lines"] = [normalize_korean(x) for x in b["lines"]]
     # 批量翻译（按语种路由：en→opus, ja/ko→NLLB）
     if skip_translate:
         for b in bubbles:
@@ -306,7 +337,11 @@ def recognize(data: bytes, render_image: bool = False, lang: str = None, skip_tr
             b["translated"] = zh
     for l in all_lines:
         l["text_raw"] = l["text"]
-        l["text"] = _fix_english_spaces(l["text"]) if is_en else l["text"]
+        if is_en:
+            l["text"] = _fix_english_spaces(l["text"])
+        elif is_ko:
+            from ocr_multilang import normalize_korean
+            l["text"] = normalize_korean(l["text"])
     full_text = "\n".join(b["text"] for b in bubbles)
     translated_text = "\n".join(b["translated"] for b in bubbles)
     result = {
@@ -348,15 +383,17 @@ def health():
 
 
 @app.post("/ocr")
-async def ocr_upload(file: UploadFile = File(...), render: bool = False):
+async def ocr_upload(file: UploadFile = File(...), render: bool = False,
+                     lang: str = ""):
     """上传图片文件识别。
     render=1 时额外返回汉化图 base64（image_base64），供 Web 页面一次请求拿到译文+汉化图。
-    curl -F 'file=@img.jpg' 'http://<HOST>/ocr?render=1'
+    lang=ko/ja/zh/en 可强制语种；韩漫站点的自动检测容易被水印带偏，已知语种时建议指定。
+    curl -F 'file=@img.jpg' 'http://<HOST>/ocr?render=1&lang=ko'
     """
     data = await file.read()
     _save_upload(data)
     try:
-        return recognize(data, render_image=render)
+        return recognize(data, render_image=render, lang=(lang or None))
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -416,13 +453,13 @@ def _prefer_vlm(vlm_text: str, ppc_text: str, lang: str) -> bool:
     return True
 
 
-def _hq_job(task_id: str, data: bytes, render: bool):
+def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
     """先用 PP-OCR 定位气泡，再逐气泡送 VLM 精识别，最后翻译+汉化。"""
     st = HQ_TASKS[task_id]
     try:
         st["status"] = "running"
         st["stage"] = "定位气泡"
-        base = recognize(data, skip_translate=True)
+        base = recognize(data, skip_translate=True, lang=(lang or None))
         bubbles = base.get("bubbles") or []
         lang = base.get("lang", "en")
         if not bubbles:
@@ -521,7 +558,7 @@ def _hq_job(task_id: str, data: bytes, render: bool):
 
 
 @app.post("/ocr/hq")
-async def ocr_hq(file: UploadFile = File(...), render: bool = True):
+async def ocr_hq(file: UploadFile = File(...), render: bool = True, lang: str = ""):
     """高精度模式：逐气泡用漫画专用 VLM 精识别（较慢，异步任务）。
     返回 task_id，轮询 /ocr/hq/{task_id} 获取进度与结果。
     """
@@ -533,7 +570,7 @@ async def ocr_hq(file: UploadFile = File(...), render: bool = True):
     tid = uuid.uuid4().hex[:12]
     HQ_TASKS[tid] = {"status": "queued", "stage": "排队中", "done": 0, "total": 0,
                      "created": time.time()}
-    threading.Thread(target=_hq_job, args=(tid, data, render), daemon=True).start()
+    threading.Thread(target=_hq_job, args=(tid, data, render, lang), daemon=True).start()
     return {"success": True, "task_id": tid, "poll": f"/ocr/hq/{tid}"}
 
 

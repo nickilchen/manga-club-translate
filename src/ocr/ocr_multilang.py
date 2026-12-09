@@ -24,10 +24,19 @@ LANG_JA = "ja"
 LANG_KO = "ko"
 
 
+# 水印/站点名：这些拉丁字母不代表页面正文语种。漫画页顶上常印一整排，
+# 旧版检测一看「拉丁占七成」就判 en，韩文页于是拿中英模型去认谚文，全乱了。
+_WATERMARK_RE = re.compile(
+    r"(?:manga|manhwa|webtoon|scanlat|scan|raw|team|comic|chapter|page|"
+    r"translat|proofread|edit|upload|www\.|\.com|\.net|\.org|http)", re.I)
+_KO_JAMO = re.compile(r"[\u1100-\u11ff\u3130-\u318f]")
+
+
 def _detect_lang(text: str) -> str:
     """根据初始化文本判断漫画主要语种。返回 zh/ja/ko/en。"""
     has_kana = bool(re.search(r"[\u3040-\u30ff]", text))
-    has_hangul = bool(re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text))
+    has_hangul = bool(re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text)
+                      or _KO_JAMO.search(text))
     has_han = bool(re.search(r"[\u4e00-\u9fff]", text))
     has_latin = bool(re.search(r"[A-Za-z]", text))
     if has_kana:
@@ -37,6 +46,46 @@ def _detect_lang(text: str) -> str:
     if has_han and not has_latin:
         return LANG_ZH
     return LANG_EN
+
+
+def normalize_korean(text: str) -> str:
+    """韩文 OCR 结果清洗。只做确定安全的变换，不改词义。
+
+    · 兼容 jamo（U+3130~318F）合成到完整音节，不然翻译模型认不出；
+    · 全角标点归一到半角（NLLB 只见过半角）；
+    · 逗号/句号后紧跟谚文时补一个空格，PP-OCR 常把「해라,짜증나」连在一起；
+    · 行尾多余的空行、连续点号收敛成省略号。
+    """
+    if not text:
+        return text
+    import unicodedata
+    s = unicodedata.normalize("NFC", text)
+    s = s.translate(str.maketrans({
+        "，": ",", "。": ".", "？": "?", "！": "!",
+        "：": ":", "；": ";", "｡": ".", "､": ",",
+    }))
+    s = re.sub(r"([,.;!?])([\uac00-\ud7af])", r"\1 \2", s)
+    s = re.sub(r"\.{2,}", "…", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s.strip()
+
+
+def join_korean_lines(parts) -> str:
+    """同一气泡内多行合成一句：该断的地方补空格，标点后直接接。
+
+    直接 "".join 会把「그만 좀 해라」+「짜증나」拼成「해라짜증나」，
+    翻译模型会把两个词当成一个词；一律加空格又会让「…해요」+「?」变成
+    「…해요 ?」。按前一行结尾的标点决定即可。
+    """
+    out = ""
+    for part in parts:
+        t = normalize_korean(str(part))
+        if not t:
+            continue
+        if out and not re.search(r"[…~\-]$", out) and not re.match(r"^[,.;!?…]", t):
+            out += " "
+        out += t
+    return normalize_korean(out)
 
 
 class MultiLangOCR:
@@ -122,19 +171,34 @@ class MultiLangOCR:
         self.engines[lang] = eng
         return eng
 
-    def detect_language(self, data: bytes) -> str:
+    def detect_language(self, data: bytes, hint: str = "") -> str:
         """多引擎采样判断语种。
-        日文漫画含大量汉字，中英引擎只recognize到汉字会误判中文；
-        因此用日/韩引擎各识别一小段，统计假名/谚文数量来定语种。
+
+        旧版只看顶部 1/4，韩漫封面/页眉常有 MANGA18.COM 这类水印，拉丁字母
+        一占多数就判成 en，正文谚文全交给中英模型乱认。现在：
+          · 把顶部 / 中部 / 底部三条拼成一张采样图，三个引擎各跑一次（成本不变）；
+          · 判 en 之前先剔掉水印行，且谚文/假名有实锤时优先正文语种；
+          · hint 由调用方显式指定（已知是韩站就传 ko），优先级最高。
         """
+        hint = (hint or "").strip().lower()
+        if hint.startswith(("ko", "kr")):
+            return LANG_KO
+        if hint.startswith(("ja", "jp")):
+            return LANG_JA
+        if hint.startswith("zh"):
+            return LANG_ZH
+        if hint.startswith("en"):
+            return LANG_EN
+
         import cv2
         arr = np.frombuffer(data, dtype=np.uint8)
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is None:
             return LANG_EN
         h, w = img.shape[:2]
-        # 取前 1/4 高度 + 中部，快速采样
-        sample = img[: max(h // 4, 160)]
+        band = max(140, min(h // 3, 420))
+        ys = [0, max(0, (h - band) // 2), max(0, h - band)]
+        sample = np.vstack([img[y:y + band] for y in ys])
 
         def sample_text(eng):
             try:
@@ -143,29 +207,30 @@ class MultiLangOCR:
                 return ""
             if not r:
                 return ""
-            return "".join(str(item[1]) for item in r[:20])
+            # 水印单独成行时不能算正文证据
+            return "".join(str(item[1]) for item in r[:30]
+                           if not _WATERMARK_RE.search(str(item[1])))
 
         txt_en = sample_text(self.engines[LANG_EN])
-        # 快速判定：英文拉丁字母占主导
-        letters = [c for c in txt_en if c.isalpha()]
-        latin = sum(1 for c in letters if ord(c) < 128)
-        han = len(re.findall(r"[\u4e00-\u9fff]", txt_en))
-        if letters and latin / len(letters) > 0.7:
-            log.info(f"检测到语种: en (拉丁字母为主)")
-            return LANG_EN
-
-        # 怀疑是日/韩/中：用日韩引擎复检采样
         txt_ja = sample_text(self.get_engine(LANG_JA))
         txt_ko = sample_text(self.get_engine(LANG_KO))
         kana = len(re.findall(r"[\u3040-\u30ff]", txt_ja))
-        hangul = len(re.findall(r"[\uac00-\ud7af\u1100-\u11ff]", txt_ko))
+        hangul = len(re.findall(r"[\uac00-\ud7af\u1100-\u11ff]", txt_ko)) \
+            + len(_KO_JAMO.findall(txt_ko))
+        letters = [c for c in txt_en if c.isalpha()]
+        latin = sum(1 for c in letters if ord(c) < 128)
+        han = len(re.findall(r"[\u4e00-\u9fff]", txt_en))
         log.info(f"语种采样: 假名={kana} 谚文={hangul} 汉字={han} "
-                 f"(ja文本={txt_ja[:40]!r}, ko文本={txt_ko[:40]!r})")
+                 f"(ko文本={txt_ko[:30]!r}, en文本={txt_en[:30]!r})")
+
+        # 谚文/假名是「正文确实写了这种字」的硬证据，优先于拉丁占比
         if kana >= 2:
             return LANG_JA
         if hangul >= 2:
             return LANG_KO
-        if han >= 1 or any("\u4e00" <= c <= "\u9fff" for c in txt_en):
+        if letters and latin / len(letters) > 0.7:
+            return LANG_EN
+        if han >= 1:
             return LANG_ZH
         return LANG_EN
 
