@@ -1,6 +1,7 @@
-# 敏感信息：访问口令、隧道地址（含口令）、ngrok 凭据
+# 敏感信息：访问口令、隧道地址（含口令）、ngrok 凭据、命名隧道私钥
 .token
 .public_url
+deploy/named-tunnel/cloudflared/
 /tmp/token.txt
 .ngrok_token
 .ngrok_domain

@@ -179,6 +179,7 @@ cd tests && PYTHONPATH=../src python3 -m pytest
 | [docs/BUILD_APK.md](docs/BUILD_APK.md) | 打包与签名 |
 | [docs/DOCKER.md](docs/DOCKER.md) | Docker 部署 |
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 服务器部署与隧道 |
+| [deploy/named-tunnel/README.md](deploy/named-tunnel/README.md) | 路径 B：命名隧道（域名永久固定、零入站端口） |
 | [docs/PIPELINE_README.md](docs/PIPELINE_README.md) | 流水线细节 |
 | [docs/LEGACY_README.md](docs/LEGACY_README.md) | 历史文档（原 832 行 README 及修复记录） |
 

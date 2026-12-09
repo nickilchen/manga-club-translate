@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare Named Tunnel for manga-club
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 二进制方式（非容器）时用；容器方式请直接用 docker compose。
+ExecStart=/root/bin/cloudflared tunnel --config /opt/manga-club/cloudflared/config.yml run
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -179,6 +179,26 @@ cloudflared tunnel --url http://127.0.0.1:8080 --protocol http2
 > 首次访问可能碰到几十秒的 `Could not resolve host` —— Cloudflare 刚建记录，
 > 本地 DNS 又缓存了 NXDOMAIN。等一会儿或换个 DNS 就好，不是隧道没通。
 
+### 长期方案：命名隧道（域名永久固定，零入站端口）
+
+要固定域名、隐藏源站、抗休眠，用 `deploy/named-tunnel/` 下的完整方案：
+Cloudflare API 自动建隧道 → 把 `clu.nickchen.dpdns.org` 改成 CNAME 指向隧道 →
+服务器上跑 cloudflared 容器。**不需要开任何入站端口**。
+
+```bash
+cd deploy/named-tunnel
+export CF_API_TOKEN='<带 Cloudflare Tunnel:Edit 等 4 项权限的 token>'
+python3 setup_tunnel.py --dry-run   # 先审计，只读
+python3 setup_tunnel.py             # 建隧道 + 只改 clu 一条 DNS 记录
+bash deploy.sh                      # 起 ocr + webapp + cloudflared
+```
+
+- 旧 token（只有 `Zone:DNS:Edit`）**建不了隧道**，`/accounts` 会返回空；脚本会明确列出所需 4 项权限。
+- 脚本只改 `clu` 一条记录，根域 A 记录和其余配置一概不动；重复运行幂等。
+- 凭证 `cloudflared/credentials.json`（0600）已 gitignore，绝不进仓库。
+
+完整步骤、token 申请、systemd 备选、排障见 [deploy/named-tunnel/README.md](../deploy/named-tunnel/README.md)。
+
 ---
 
 ## 7. 接口（不想用界面可以直接调）

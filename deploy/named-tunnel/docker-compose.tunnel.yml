@@ -1,0 +1,16 @@
+# 叠加在 deploy/docker-compose.hub.yml 之上（用 -f 指定两个文件）。
+# 作用：追加一个 cloudflared 容器，通过 config.yml 跑命名隧道，连到本机 webapp。
+# 不开任何入站端口——隧道是容器主动出网连到 Cloudflare 边缘的。
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: manga-tunnel
+    restart: unless-stopped
+    command: tunnel --config /etc/cloudflared/config.yml run
+    volumes:
+      # setup_tunnel.py 生成的凭证和配置，只读挂载
+      - ./named-tunnel/cloudflared:/etc/cloudflared:ro
+    depends_on:
+      webapp:
+        condition: service_healthy
