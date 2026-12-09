@@ -2214,7 +2214,8 @@ class Translator:
                 timeout=float(opt.local_timeout or bridge.DEFAULT_TIMEOUT),
                 hq=bool(opt.local_hq),
                 max_wait=float(opt.local_hq_wait or bridge.DEFAULT_MAX_WAIT),
-                auth=opt.local_auth or "")
+                auth=opt.local_auth or "",
+                ocr_lang=opt.ocr_lang or "")
             eng = bridge.LocalEngine(o, log=self.log)
             info = eng.check()          # 服务没起来当场给人话
             mode = "极致精度（VLM 逐气泡）" if o.hq else "标准"

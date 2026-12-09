@@ -166,6 +166,7 @@ class PipelineOptions:
     local_url: str = "http://127.0.0.1:8000"
     local_hq: bool = False
     local_render: str = "self"      # self | service
+    ocr_lang: str = "auto"          # auto / ko / ja / zh / en；韩漫建议直接写 ko
 
     # -- vision 引擎 --
     provider: str = ""
@@ -358,6 +359,7 @@ class Pipeline:
             local_url=o.local_url,
             local_hq=bool(o.local_hq),
             local_render=o.local_render or "self",
+            ocr_lang=o.ocr_lang or "auto",
             llm_provider=o.llm_provider or "",
             llm_base=o.llm_base or "",
             llm_key=o.llm_key or "",
@@ -736,7 +738,8 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
     if eng == "local":
         try:
             import manga_ocr_bridge as b
-            info = b.LocalEngine(b.LocalOptions(url=opt.local_url)).check()
+            info = b.LocalEngine(b.LocalOptions(url=opt.local_url,
+                                                 ocr_lang=opt.ocr_lang)).check()
             rows.append(("本地汉化服务", True, info))
         except Exception as e:  # noqa: BLE001
             rows.append(("本地汉化服务", False, str(e).splitlines()[0]))
@@ -871,6 +874,8 @@ def _build_parser() -> argparse.ArgumentParser:
     g = sp_r.add_argument_group("本地汉化服务（--engine local）")
     g.add_argument("--local-url", default="http://127.0.0.1:8000")
     g.add_argument("--local-hq", action="store_true", help="极致精度（VLM 逐气泡，慢）")
+    g.add_argument("--ocr-lang", default="auto", choices=("auto", "ko", "ja", "zh", "en"),
+                   help="强制识别语种；韩漫水印常让自动检测判成英文，建议写 ko")
     g.add_argument("--local-render", default="self", choices=("self", "service"),
                    help="self=用本项目嵌字；service=直接用服务端回填好的图")
     g.add_argument("--local-auth", default="", help="服务在 Basic Auth 反代后面时填 user:pass")
@@ -917,6 +922,7 @@ def _opt_from_args(a) -> PipelineOptions:
     o.local_url = getattr(a, "local_url", o.local_url) or o.local_url
     o.local_hq = bool(getattr(a, "local_hq", False))
     o.local_render = getattr(a, "local_render", "self") or "self"
+    o.ocr_lang = getattr(a, "ocr_lang", "auto") or "auto"
     o.provider = getattr(a, "provider", "") or ""
     o.api_base = getattr(a, "api_base", "") or ""
     o.api_key = getattr(a, "api_key", "") or ""

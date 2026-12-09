@@ -249,6 +249,7 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
         local_url=o.get("local_url") or OCR_URL,
         local_hq=bool(o.get("local_hq")),
         local_render=o.get("local_render") or "self",
+        ocr_lang=o.get("ocr_lang") or "auto",
         dl_jobs=int(o.get("dl_jobs") or 4),
         tr_jobs=int(o.get("tr_jobs") or 3),
         proxy=o.get("proxy") or "",

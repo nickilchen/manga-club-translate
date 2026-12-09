@@ -77,6 +77,16 @@ class LocalOptions:
     max_wait: float = DEFAULT_MAX_WAIT     # HQ 单页最长等待
     auth: str = ""                         # 放在认证反代后面时用：user:pass
     retries: int = 2
+    ocr_lang: str = ""                     # 强制识别语种 ko/ja/zh/en；空=服务端自动检测
+
+    def _lang_query(self) -> str:
+        """把强制语种拼成查询参数。兼容 GUI 里的 korean/japanese 写法。"""
+        aliases = {"korean": "ko", "kr": "ko", "ko": "ko",
+                   "japanese": "ja", "jp": "ja", "ja": "ja",
+                   "chinese": "zh", "zh": "zh",
+                   "english": "en", "en": "en"}
+        lang = aliases.get((self.ocr_lang or "").strip().lower(), "")
+        return f"lang={lang}" if lang else ""
 
     def normalized_url(self) -> str:
         u = (self.url or DEFAULT_URL).strip().rstrip("/")
@@ -90,7 +100,11 @@ class LocalOptions:
         地址**不进**摘要：换端口、把服务从本机挪到局域网，识别结果不该变。
         但 hq 与否是真的换了模型，必须进。
         """
-        return "hq" if self.hq else "fast"
+        # 语种换了就是换了识别模型，缓存必须分开，否则韩文页会拿到英文页的旧译文
+        base = "hq" if self.hq else "fast"
+        query = self._lang_query()
+        lang = query.split("=", 1)[1] if query else "auto"
+        return f"{base}:{lang}"
 
 
 # --------------------------------------------------------------------------
@@ -240,7 +254,10 @@ class LocalClient:
         """标准模式：POST /ocr。返回服务端原始 JSON（必要时把 image_base64 解成 bytes）。"""
         body, ctype = _encode_multipart(
             {}, [("file", name, data, _mime_of(name))])
-        q = "?render=1" if want_image else ""
+        qs = (["render=1"] if want_image else [])
+        if self.opt._lang_query():
+            qs.append(self.opt._lang_query())
+        q = ("?" + "&".join(qs)) if qs else ""
         raw = self._request(self.base + "/ocr" + q, body, ctype)
         obj = self._parse_result(raw)
         if want_image and obj.get("image_base64"):
@@ -256,7 +273,10 @@ class LocalClient:
         """极致精度：POST /ocr/hq 拿 task_id，再轮询。"""
         body, ctype = _encode_multipart(
             {}, [("file", name, data, _mime_of(name))])
-        q = "?render=1" if want_image else ""
+        qs = (["render=1"] if want_image else [])
+        if self.opt._lang_query():
+            qs.append(self.opt._lang_query())
+        q = ("?" + "&".join(qs)) if qs else ""
         raw = self._request(self.base + "/ocr/hq" + q, body, ctype,
                             timeout=max(30.0, float(self.opt.timeout)))
         head = self._parse_result(raw)
