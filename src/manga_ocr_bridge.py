@@ -42,7 +42,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 DEFAULT_URL = "http://127.0.0.1:8000"
 
 # 服务端的 /health 里写死的自述，用来在日志里告诉用户「连上的是哪个东西」
-_HEALTH_KEYS = ("status", "engine", "rec_model", "translate", "hq_model")
+_HEALTH_KEYS = ("status", "engine", "rec_model", "translate", "hq_model", "hq_available")
 
 START_HINT = (
     "本地汉化服务没连上。它需要先把 manga-ocr 跑起来：\n"
@@ -78,6 +78,7 @@ class LocalOptions:
     auth: str = ""                         # 放在认证反代后面时用：user:pass
     retries: int = 2
     ocr_lang: str = ""                     # 强制识别语种 ko/ja/zh/en；空=服务端自动检测
+    hq_translate: bool = True              # HQ 是否让服务端翻译；False=只回原文交客户端 LLM
 
     def _lang_query(self) -> str:
         """把强制语种拼成查询参数。兼容 GUI 里的 korean/japanese 写法。"""
@@ -102,6 +103,8 @@ class LocalOptions:
         """
         # 语种换了就是换了识别模型，缓存必须分开，否则韩文页会拿到英文页的旧译文
         base = "hq" if self.hq else "fast"
+        if self.hq and not self.hq_translate:
+            base += "-raw"   # VLM 原文 + 客户端翻译，和服务端自译分开缓存
         query = self._lang_query()
         lang = query.split("=", 1)[1] if query else "auto"
         return f"{base}:{lang}"
@@ -274,6 +277,8 @@ class LocalClient:
         body, ctype = _encode_multipart(
             {}, [("file", name, data, _mime_of(name))])
         qs = (["render=1"] if want_image else [])
+        if not self.opt.hq_translate:
+            qs.append("translate=0")
         if self.opt._lang_query():
             qs.append(self.opt._lang_query())
         q = ("?" + "&".join(qs)) if qs else ""
@@ -377,10 +382,11 @@ def _box_of(raw, size: Optional[Tuple[int, int]] = None) -> Optional[Box]:
 
 
 def result_to_rows(obj: dict, size: Optional[Tuple[int, int]] = None,
-                   keep_sfx: bool = True) -> List[Row]:
+                   keep_sfx: bool = True, allow_no_zh: bool = False) -> List[Row]:
     """服务端 JSON → [(box, text, zh)]。
 
-    只保留**有译文**的块：没有译文的留在原图上更好看，硬翻反而毁图。
+    默认只保留**有译文**的块：没有译文的留在原图上更好看，硬翻反而毁图。
+    allow_no_zh=True 时保留无译文块（zh 留空），供客户端更强的翻译引擎来翻。
     """
     rows: List[Row] = []
     for b in obj.get("bubbles") or []:
@@ -391,7 +397,7 @@ def result_to_rows(obj: dict, size: Optional[Tuple[int, int]] = None,
             continue
         text = str(b.get("text") or "").strip()
         zh = str(b.get("translated") or "").strip()
-        if not text or not zh:
+        if not text or (not zh and not allow_no_zh):
             continue
         kind = str(b.get("kind") or "bubble")
         if not keep_sfx and kind in ("sfx", "sound"):
@@ -469,7 +475,8 @@ class LocalEngine:
             obj = self.client.recognize(data, name, want_image=want_image)
         self.pages += 1
         lang = str(obj.get("lang") or "").strip().lower() or "en"
-        rows = result_to_rows(obj, size, keep_sfx=keep_sfx)
+        rows = result_to_rows(obj, size, keep_sfx=keep_sfx,
+                              allow_no_zh=(self.opt.hq and not self.opt.hq_translate))
         return lang, rows, int(obj.get("slices") or 1), obj.get("image_bytes")
 
     def read_page(self, path: Path, keep_sfx: bool = True,

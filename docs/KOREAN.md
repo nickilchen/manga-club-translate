@@ -136,6 +136,49 @@ python manga_pipeline.py run <地址> --engine llm \
 선배=前辈
 ```
 
+## 6.1 🏆 最高准确率档：VLM 识别 + 大模型翻译（不计速度/成本）
+
+如果目标只有一个——**准确率最高**，把识别层和翻译层都换成各自最强的：
+
+- **识别层**：漫画专用 VLM `PaddleOCR-VL-For-Manga` 逐气泡识别（不再用 RapidOCR）
+- **翻译层**：大模型整页翻译 + 术语表 + 前文参考（不再用 NLLB）
+
+```bash
+# 一行命令
+python manga_pipeline.py run <地址> --engine llm --llm-hq \
+  --llm-provider deepseek --llm-key "$MANGA_LLM_KEY" --llm-model deepseek-chat \
+  --llm-glossary terms.txt --ocr-lang ko
+```
+
+Web 界面：引擎选「大模型」→ 勾选「🏆 最高准确率：漫画 VLM 逐气泡识别 + 大模型翻译」。
+
+**依赖准备**（一次性，脚本会自动下载权重并搭好隔离环境）：
+
+```bash
+python src/ocr/download_models.py --with-vlm   # VLM 权重 1.8GB + transformers 4.57 venv
+curl http://127.0.0.1:8000/health   # hq_available=true 才算就绪
+```
+
+模型自带自定义代码（`auto_map`）要求 transformers 4.57.x，和主环境 5.x 不兼容，
+所以脚本会建一个 `--system-site-packages` 的 `.vlvenv`（复用已有 torch，只覆盖
+transformers 与 huggingface-hub）。该目录不进版本库。
+
+**实测**（本机 32 核 CPU，无 GPU）：
+
+| 环节 | 句子 | 结果 |
+|---|---|---|
+| 内置 PP-OCRv4 | `내일 아침에 다시 오세요.` | `'BY Y Io뭐o 로'`（崩坏） |
+| 外部 PP-OCRv5 | 同句 | 完全正确 |
+| 漫画 VLM（HQ） | 同句（24/28/34/40px 四种字号） | 4/4 正确，约 50~90 秒/气泡 |
+
+> **代价**：VLM 逐气泡 CPU 推理约 50~90 秒一个气泡，一本 20 页、每页 10 气泡
+> 可能要数小时。这是"只追准确率"的必然代价；有 NVIDIA GPU 时可在
+> `docker-compose.gpu.yml` 里跑 GPU 镜像大幅提速。`--llm-hq` 失败时会自动
+> 退回 RapidOCR + 大模型（不整章崩）。
+
+术语表文件每行一条 `原名=译名`，见上。缓存按「VLM 原文档」单独隔离
+（`hq-raw:*`），不会和普通 LLM 档串译文。
+
 ## 7. 自检清单
 
 ```bash

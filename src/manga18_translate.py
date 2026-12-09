@@ -1861,6 +1861,7 @@ class TranslateOptions:
     llm_batch: int = 24
     llm_glossary: str = ""
     llm_context: int = 8
+    llm_hq: bool = False                   # 最高准确率：服务端 VLM 逐气泡识别原文，再交 LLM 翻译
 
     # ---- 免费翻译链参数（走 ocr / paddle / ppocr / umi 任何一个都要用）----
     # 这一组不属于某个识别引擎：识别完之后，把**文本**交给免费接口去翻，
@@ -1990,7 +1991,8 @@ class TranslateOptions:
                 gl = (hashlib.sha1(self.llm_glossary.encode("utf-8")).hexdigest()[:8]
                       if self.llm_glossary else "nogl")
                 parts += [self.llm_model or "default", f"gl{gl}",
-                          f"ctx{int(self.llm_context)}", f"t{self.llm_temperature:.2f}"]
+                          f"ctx{int(self.llm_context)}", f"t{self.llm_temperature:.2f}",
+                          "vhq" if self.llm_hq else ""]
         else:
             return "vision"
         sig = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:8]
@@ -2212,7 +2214,8 @@ class Translator:
             o = bridge.LocalOptions(
                 url=opt.local_url or bridge.DEFAULT_URL,
                 timeout=float(opt.local_timeout or bridge.DEFAULT_TIMEOUT),
-                hq=bool(opt.local_hq),
+                hq=bool(opt.local_hq or (opt.use_llm and opt.llm_hq)),
+                hq_translate=not (opt.use_llm and opt.llm_hq),
                 max_wait=float(opt.local_hq_wait or bridge.DEFAULT_MAX_WAIT),
                 auth=opt.local_auth or "",
                 ocr_lang=opt.ocr_lang or "")
@@ -2327,6 +2330,9 @@ class Translator:
             return self._ask_page_ppocr(path, opt)
         if opt.use_umi:
             return self._ask_page_umi(path, opt)
+        if opt.use_llm and opt.llm_hq:
+            # 最高准确率档：服务端漫画 VLM 逐气泡识别原文，LLM 只管翻译。
+            return self._ask_page_llm_hq(path, opt)
         if opt.use_ocr or opt.use_localmt or opt.use_llm:
             # 三条路共用本地 OCR 识别链，翻译在 _mt_engine 里按引擎切换
             return self._ask_page_ocr(path, opt)
@@ -2334,6 +2340,42 @@ class Translator:
 
     def _ask_page_ocr(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
         return self._ask_page_recognized(path, opt, self._ocr_engine(opt), "RapidOCR")
+
+    def _ask_page_llm_hq(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
+        """最高准确率档：服务端漫画 VLM 逐气泡识别原文，再用大模型翻译。
+
+        和 `_ask_page_local` 的区别：那里译文是服务端离线模型给的（NLLB，敬语
+        常翻错）；这里让 HQ 只回原文（`translate=0`），译文交给更强的 LLM。
+        框和字来自 VLM，译文来自 LLM —— 两边都用各自最强的。
+        """
+        try:
+            eng = self._local_engine(opt)
+        except Exception as e:  # noqa: BLE001
+            if not opt.engine_fallback:
+                raise
+            self.log(f"  · VLM 服务不可用（{type(e).__name__}: "
+                     f"{str(e).splitlines()[0]}），退回本地 RapidOCR + LLM")
+            return self._ask_page_ocr(path, opt)
+
+        try:
+            data = path.read_bytes()
+            lang, rows, n_slices, _img = eng.read_page_bytes(
+                data, path.name, keep_sfx=opt.render.translate_sfx,
+                size=_image_size(data), want_image=False)
+        except Exception as e:  # noqa: BLE001
+            if not opt.engine_fallback:
+                raise TranslateError(f"VLM 识别这一页失败：{type(e).__name__}: {e}") from e
+            self.log(f"  · {path.name}：VLM 失败（{type(e).__name__}），退回 RapidOCR + LLM")
+            return self._ask_page_ocr(path, opt)
+
+        if lang.startswith("zh"):
+            return lang, [], n_slices
+        if not rows:
+            return lang, [], n_slices
+
+        # rows: (box, text, zh="")；把原文装进 Block，译文交给 LLM
+        obls = [Block(box=b, text=t, zh="") for b, t, _ in rows]
+        return self._ask_recognized_result(path, opt, lang, obls, n_slices, "VLM+LLM")
 
     def _ask_page_paddle(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
         """PaddleOCR-VL 为主、本地 RapidOCR 兜底的混合识别。见 `_ask_page_hybrid`。"""

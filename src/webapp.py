@@ -269,6 +269,7 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
         llm_batch=int(o.get("llm_batch") or 24),
         llm_glossary=o.get("llm_glossary") or "",
         llm_context=int(o.get("llm_context") or 8),
+        llm_hq=bool(o.get("llm_hq")),
     )
 
 

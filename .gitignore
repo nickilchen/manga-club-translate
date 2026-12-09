@@ -36,3 +36,4 @@ local.properties
 src/models/
 src/ocr/models/
 *.onnx
+src/ocr/.vlvenv/

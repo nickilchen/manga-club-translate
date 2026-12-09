@@ -184,6 +184,7 @@ class PipelineOptions:
     llm_batch: int = 24
     llm_glossary: str = ""
     llm_context: int = 8
+    llm_hq: bool = False             # 最高准确率：VLM 识别 + LLM 翻译
 
     dry_run: bool = False           # 只列计划，不下载不翻译
 
@@ -368,6 +369,7 @@ class Pipeline:
             llm_batch=int(o.llm_batch or 24),
             llm_glossary=o.llm_glossary or "",
             llm_context=int(o.llm_context or 8),
+            llm_hq=bool(o.llm_hq),
         )
 
     # -- 选漫画 ----------------------------------------------------------
@@ -786,6 +788,18 @@ def doctor(opt: Optional[PipelineOptions] = None) -> int:
         except Exception:  # noqa: BLE001
             pass
 
+    # 最高准确率档（--llm-hq）依赖服务端的漫画 VLM，单独报一行让人知道装没装。
+    try:
+        import manga_ocr_bridge as b
+        h = b.LocalClient(b.LocalOptions(url=opt.local_url)).health()
+        if h.get("hq_available"):
+            rows.append(("最高准确率(VLM识别)", True, "就绪；--engine llm --llm-hq 可用"))
+        else:
+            rows.append(("最高准确率(VLM识别)", None,
+                         "未装；要最高准确率先跑 download_models.py --with-vlm"))
+    except Exception:  # noqa: BLE001
+        pass  # 服务没起就别刷屏，local 引擎那行已经报了
+
     # 中文占两格：按字符数 ljust 会把「GPU 加速」和「本地汉化服务」排歪
     def _w(s: str) -> int:
         return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
@@ -894,6 +908,8 @@ def _build_parser() -> argparse.ArgumentParser:
     m.add_argument("--llm-batch", type=int, default=24, help="每次请求几条气泡（默认 24）")
     m.add_argument("--llm-context", type=int, default=8, help="带多少条前文译文做参考")
     m.add_argument("--llm-temperature", type=float, default=0.3)
+    m.add_argument("--llm-hq", action="store_true",
+                   help="最高准确率：服务端漫画 VLM 逐气泡识别原文 + 大模型翻译（需 manga-ocr HQ 可用）")
 
     sub.add_parser("doctor", help="检查环境（Pillow / 字体 / 本地服务）")
     return p
@@ -936,6 +952,7 @@ def _opt_from_args(a) -> PipelineOptions:
     o.llm_batch = int(getattr(a, "llm_batch", 24) or 24)
     o.llm_context = int(getattr(a, "llm_context", 8) or 8)
     o.llm_temperature = float(getattr(a, "llm_temperature", 0.3) or 0.3)
+    o.llm_hq = bool(getattr(a, "llm_hq", False))
     return o
 
 

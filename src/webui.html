@@ -370,6 +370,11 @@
             <input id="optLlmCtx" type="number" min="0" max="30" value="8" title="带多少条前文译文做参考">
             <input id="optLlmTemp" type="number" min="0" max="1" step="0.1" value="0.3" title="温度，越低越稳定">
           </div>
+          <div class="field check" style="margin-top:10px">
+            <input type="checkbox" id="optLlmHq">
+            <label style="margin:0">🏆 最高准确率：漫画 VLM 逐气泡识别 + 大模型翻译</label>
+          </div>
+          <div class="hint">识别改用服务端漫画专用 VLM（比 RapidOCR 准，但慢很多），认出的原文再交给大模型翻译。需要 manga-ocr 的 HQ 已装好；没装会自动退回 RapidOCR。</div>
           <div style="display:flex;gap:10px;align-items:center;margin-top:8px;flex-wrap:wrap">
             <button class="btn sm" type="button" onclick="testLlm()">测试连接</button>
             <span id="llmStatus" style="font-size:12px;color:var(--ink3)"></span>
@@ -1103,6 +1108,7 @@ function collectOpts() {
     llm_batch: +$('optLlmBatch').value || 24,
     llm_context: +$('optLlmCtx').value || 0,
     llm_temperature: +$('optLlmTemp').value || 0.3,
+    llm_hq: $('optLlmHq').checked,
   };
 }
 
