@@ -31,3 +31,8 @@ _t_*/
 mobile/build/
 mobile/app/build/
 local.properties
+
+# OCR/翻译模型权重（体积大、按需下载，不进版本库）
+src/models/
+src/ocr/models/
+*.onnx

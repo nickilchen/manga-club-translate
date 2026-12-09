@@ -9,10 +9,17 @@
 
 | 现象 | 真正原因 | 处理 |
 |---|---|---|
+| 任务报错「OCR 未就绪：内置 OCR 引擎未装」/ health 显示「待下载：korean/japan」 | 内置引擎的韩语识别模型 `korean_PP-OCRv4_rec_infer.onnx` 没下载（三个语言模型全缺） | 程序首次用会自动下载；手动：`python -c "import sys;sys.path.insert(0,'src');import manga18_ocr as m;m.ensure_rec_model('korean')"` |
 | 韩文页一个字都翻不出来，日志说「没翻出来」 | NLLB 权重文件下载中断但大小正确，加载时不报错、生成永远空串 | 跑 `python src/ocr/download_models.py --force-nllb` |
 | 谚文被认成乱码，或直接判成英文页 | 页眉水印「MANGA18.COM」让自动语种检测判成 en，韩文交给中英模型认 | 界面「识别语种」选韩语，或 CLI 加 `--ocr-lang ko` |
+| 单个长句识别崩坏成 `BY Y Io뭐o 로`，短句却正常 | 内置 PP-OCRv4 韩语模型对部分句子识别不稳；外部服务的 PP-OCRv5 韩语模型同句完全正确 | 用 manga-ocr 服务（`--engine local`，默认）而非内置引擎（`--engine ocr`），或直接上 `engine=llm` |
+| 勾了「极致精度」却失败/没变准 | HQ 依赖的 `.vlvenv` + `models/vl_manga` 权重未安装，health 以前虚报可用 | health 现在如实显示，缺依赖时 `/ocr/hq` 直接返回 503；改为标准模式或 `engine=llm` |
 | 气泡里的词粘在一起（`해라짜증나`） | 多行合并时直接 `"".join`，两个词拼成一个 | 已内置按标点补空格，升级即可 |
 | 译文出现「船长」「待点」「没有问题」 | NLLB-600M 对敬称/语气词翻得差 | 已内置保守修正表，可编辑 `src/ocr/models/ko_terms.txt` |
+
+> **实测对照**：同一张韩语句子图 `내일 아침에 다시 오세요.`
+> 内置 PP-OCRv4 → `'BY Y Io뭐o 로'`（崩坏）；外部 manga-ocr 服务 PP-OCRv5 → 完全正确。
+> 识别引擎的代差是「识别率低」的一大来源，别只盯着翻译模型。
 
 ## 1. 修复损坏的翻译模型（最常见）
 
