@@ -373,12 +373,35 @@ def recognize(data: bytes, render_image: bool = False, lang: str = None, skip_tr
 
 
 # --------------------------- API 路由 ---------------------------
+def _hq_probe() -> tuple:
+    """真实探测极致精度（VLM）能否使用。
+
+    以前 health 硬编码宣称 PaddleOCR-VL 可用，但 .vlvenv 和 models/vl_manga
+    权重经常没装；用户勾了「极致精度」只会拿到一个 failed 任务。这里按文件
+    实存情况返回可读描述，让 UI / 桥接层 / 用户一眼看到真实状态。
+    """
+    md = os.path.join(_BASE_DIR, "models", "vl_manga")
+    missing = []
+    if not os.path.isfile(VL_PY):
+        missing.append(".vlvenv")
+    if not os.path.isfile(VL_WORKER):
+        missing.append("vl_worker.py")
+    if not os.path.isdir(md) or not any(
+            f.endswith((".safetensors", ".bin")) for f in os.listdir(md)):
+        missing.append("models/vl_manga 权重")
+    if missing:
+        return (f"未安装（缺 {'、'.join(missing)}）——极致精度不可用，"
+                f"请用标准模式或 engine=llm", False)
+    return ("PaddleOCR-VL-For-Manga (漫画专用 VLM, CPU bf16)", True)
+
+
 @app.get("/health")
 def health():
+    hq_desc, hq_ok = _hq_probe()
     return {"status": "ok", "engine": "RapidOCR / PP-OCR(ONNX)",
             "rec_model": "PP-OCRv5 server (中英日统一) + v5 korean", "device": "x86-cpu",
             "ocr_langs": ["zh", "en", "ja", "ko"], "translate": "opus-mt-en-zh + NLLB-200 (离线)",
-            "hq_model": "PaddleOCR-VL-For-Manga (漫画专用 VLM, CPU bf16)",
+            "hq_model": hq_desc, "hq_available": hq_ok,
             "endpoints": {"fast": "/ocr?render=1", "high_quality": "/ocr/hq"}}
 
 
@@ -493,6 +516,10 @@ def _hq_job(task_id: str, data: bytes, render: bool, lang: str = ""):
         env = os.environ.copy()
         env["HF_HUB_OFFLINE"] = "1"
         env["TRANSFORMERS_OFFLINE"] = "1"
+        if not os.path.isfile(VL_PY) or not os.path.isfile(VL_WORKER):
+            raise RuntimeError(
+                "极致精度未安装：缺 .vlvenv 或 vl_worker.py，"
+                "请在服务端安装漫画 VLM 依赖；或关掉 --local-hq 用标准模式（ RapidOCR）。")
         proc = subprocess.Popen([VL_PY, VL_WORKER, jobf], stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True, bufsize=1,
                                 cwd=_BASE_DIR, env=env)
@@ -562,6 +589,12 @@ async def ocr_hq(file: UploadFile = File(...), render: bool = True, lang: str = 
     """高精度模式：逐气泡用漫画专用 VLM 精识别（较慢，异步任务）。
     返回 task_id，轮询 /ocr/hq/{task_id} 获取进度与结果。
     """
+    # 缺依赖时当场拒绝，别让用户白等十几秒定位气泡才看到失败
+    if not os.path.isfile(VL_PY) or not os.path.isfile(VL_WORKER):
+        raise HTTPException(status_code=503,
+                            detail="极致精度（VLM）未安装：缺 .vlvenv 或 vl_worker.py。"
+                                   "请安装漫画 VLM 依赖，或关掉「极致精度」用标准模式；"
+                                   "要接近人工 accuracy 建议改用 engine=llm 大模型翻译。")
     data = await file.read()
     _save_upload(data)
     if len(HQ_TASKS) >= _HQ_KEEP:
