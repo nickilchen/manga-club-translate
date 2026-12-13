@@ -125,6 +125,58 @@ def detect_lang(text: str) -> str:
     return ""
 
 
+def suspect_cjk_misread(text: str, stats: dict) -> bool:
+    """判断一段 OCR 文字是否像「东亚文字被中英模型认坏」。
+
+    auto 模式死锁的辅助判据之一。中英模型认韩/日文时会吐出拉丁碎片
+    （`BY Y Io뭐o 로`、`7 彡 丿 ヲ`），detect_lang 因拉丁偏多判成 en，
+    于是不换专用模型 —— 整页用错模型，识别乱码、翻译层再按英文编码，全崩。
+
+    但纯文字特征并不可靠（乱码形态千变万化，如 `kIY IooH` 就是一个短词、
+    无残留谚文），所以本函数只作为交叉验证的**辅助触发信号**，主判据是
+    OCR 置信度（见 read_lines）。信号（满足任一即怀疑）：
+      * 残留谚文 / 假名 / 汉字：真英文页几乎不会出现这些字符，出现就是可疑。
+      * 大量短拉丁碎片（平均词长 < 2.5 且至少 3 个词）：像被切碎的认错结果，
+        而不是正常英文单词（CHANGE/THE/WORLD 平均词长远大于此）。
+
+    配合置信度门控，正常英文页不会命中，不会无谓拖慢英文漫画。
+    """
+    if not text or not text.strip():
+        return False
+    # 残留东亚字符 —— 最强的信号
+    if stats.get("hangul", 0) or stats.get("kana", 0) or stats.get("cjk", 0):
+        return True
+    # 大量短拉丁碎片
+    import re as _re
+    tokens = [t for t in _re.split(r"\W+", text) if t]
+    if len(tokens) >= 3:
+        avg_len = sum(len(t) for t in tokens) / len(tokens)
+        if avg_len < 2.5:
+            return True
+    return False
+
+
+def pick_better_lines(lang: str, first: List["LineBox"], second: List[LineBox]):
+    """从「中英模型第一遍」和「专用模型重扫」里择优，返回 (语种, 结果)。
+
+    指标优先级：东亚字符数（谚文+假名+汉字）多者胜 → 平均置信度高者胜。
+    这样自动模式下：真英文页第一遍就认对、重扫不会更多东亚字符，保留第一遍；
+    韩/日文页重扫认出大量谚文/假名，采纳重扫结果并锁定正确语种。
+    """
+    def density(lines):
+        joined = " ".join(l.text for l in lines)
+        st = char_stats(joined)
+        east = st["hangul"] + st["kana"] + st["cjk"]
+        conf = (sum(l.score for l in lines) / len(lines)) if lines else 0.0
+        return east, conf
+
+    e1, c1 = density(first)
+    e2, c2 = density(second)
+    if (e2, c2) > (e1, c1):
+        return lang, second
+    return detect_lang(" ".join(l.text for l in first)) or lang, first
+
+
 # 站点水印。这类文字占了检出的 7% 左右，必须挡住 —— 它们既不该翻，
 # 翻了还会在图上多糊一块字。
 _WM_TOKENS = (
@@ -829,12 +881,42 @@ class OcrEngine:
             # 拿它的结果判语种就够，省掉一次额外的全页扫描。
             hint = "" if self.opt.lang == "auto" else self.opt.lang
             lines = self._scan(im, segs, self.engine_for(hint), h)
+            first_text = " ".join(l.text for l in lines)
 
-            page_lang = hint or detect_lang(" ".join(l.text for l in lines))
+            page_lang = hint or detect_lang(first_text)
 
-            # 判出来需要专用模型（例如整页韩文）才付第二次代价重扫。
-            # 比较用 model_key（不联网、纯推算），实际下载发生在 engine_for 里。
-            if not self.opt.rec_model:
+            # ---- auto 模式死锁修复 -------------------------------------
+            # 中英模型认韩文会吐拉丁乱码（'kIY IooH'），detect_lang 判成 en，
+            # 于是不换模型 —— 整页用错模型、翻译层再按英文编码，韩漫全崩。
+            # 靠文字特征猜乱码不可靠（乱码形态千变万化），改用双模型交叉验证：
+            # 韩文模型认韩文页时谚文显著增多，认英文页时正常输出 —— 谁认出的
+            # 东亚字符多就信谁。只在韩文模型已下载时才交叉验证，避免纯英文
+            # 用户被强制下载模型。
+            rescanned = False
+            if not self.opt.rec_model and not hint and page_lang not in ("ko", "ja", "zh"):
+                # 真英文页第一遍置信度很高（实测 ~0.99），中英模型认韩文的乱码
+                # 置信度明显低（实测 ~0.59）。低置信度才值得交叉验证，避免
+                # 每张英文页都白扫一次韩文模型。
+                mean_score = (sum(l.score for l in lines) / len(lines)) if lines else 1.0
+                low_conf = mean_score < 0.85
+                st = char_stats(first_text)
+                suspicious = low_conf or suspect_cjk_misread(first_text, st)
+                ko_path = self.opt.model_path("ko", download=False)
+                if suspicious and ko_path and Path(ko_path).is_file():
+                    try:
+                        retry = self._scan(im, segs, self.engine_for("ko"), h)
+                    except Exception as e:  # noqa: BLE001
+                        self.log(f"  · 韩文模型交叉验证失败，保留中英识别："
+                                 f"{type(e).__name__}: {e}")
+                    else:
+                        chosen_lang, lines = pick_better_lines("ko", lines, retry)
+                        if lines is retry:
+                            page_lang, rescanned = "ko", True
+                            self.log("  · 自动检测：双模型交叉验证判定为韩文，已采纳韩文识别")
+
+            # 语种明确需要专用模型（例如用户一句话都没说但 detect_lang 判出 ko），
+            # 或交叉验证未覆盖的语种（ja/zh）—— 付第二次代价重扫。
+            if not self.opt.rec_model and not rescanned:
                 want = self.opt.model_key(page_lang) if page_lang else ""
                 if want and want != self.opt.model_key(hint):
                     self.log(f"  · 语种判定为 {page_lang}，换专用识别模型重扫本页")
