@@ -9,7 +9,9 @@ src = '../src'
 
 # 版本资源：从 src/version.py 生成，让 exe 右键属性里显示版本。
 # CI 打 tag 时先跑 set_version.py 更新 VERSION，这里读到的就是 tag 版本。
-_here = Path(__file__).resolve().parent
+# PyInstaller 用 exec(code, spec_namespace) 执行本文件，namespace 里没有 __file__，
+# 但会注入 SPECPATH（spec 所在目录）。本地直接 python 跑本文件时用 cwd 兜底。
+_here = Path(SPECPATH) if 'SPECPATH' in globals() else Path.cwd()
 subprocess.run([sys.executable, str(_here / 'make_version_info.py')], check=True)
 version_file = str(_here / 'version_info.txt')
 
