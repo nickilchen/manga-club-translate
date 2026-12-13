@@ -2,6 +2,9 @@
 .token
 .public_url
 deploy/named-tunnel/cloudflared/
+
+# 打包时生成的 Windows 版本资源（从 src/version.py 派生）
+desktop/version_info.txt
 /tmp/token.txt
 .ngrok_token
 .ngrok_domain

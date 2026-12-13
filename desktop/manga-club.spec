@@ -1,8 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller 配置：自包含桌面版（内置 FastAPI 后端 + WebUI + 本地 OCR，不依赖远程服务器）。"""
 from PyInstaller.utils.hooks import collect_submodules, collect_all
+import subprocess
+import sys
+from pathlib import Path
 
 src = '../src'
+
+# 版本资源：从 src/version.py 生成，让 exe 右键属性里显示版本。
+# CI 打 tag 时先跑 set_version.py 更新 VERSION，这里读到的就是 tag 版本。
+_here = Path(__file__).resolve().parent
+subprocess.run([sys.executable, str(_here / 'make_version_info.py')], check=True)
+version_file = str(_here / 'version_info.txt')
 
 # 内置 OCR：rapidocr-onnxruntime 自带中英检测+识别模型，onnxruntime 带原生 DLL。
 # collect_all 把它们的 datas / binaries / hiddenimports 一并收进来，缺一就跑不起来。
@@ -24,6 +33,7 @@ a = Analysis(
     # 把核心模块和 WebUI 作为数据打包，运行时通过 sys._MEIPASS 找到
     datas=[
         (src + '/webapp.py', '.'),
+        (src + '/version.py', '.'),
         (src + '/webui.html', '.'),
         (src + '/reader.html', '.'),
         (src + '/manga18_dl.py', '.'),
@@ -90,4 +100,5 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=None,
+    version=version_file,
 )

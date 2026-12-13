@@ -24,6 +24,12 @@ from pathlib import Path
 
 import webview
 
+# 版本号唯一来源 src/version.py（spec 里 pathex 已含 src，源码运行时 sys.path 亦已设置）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+import version  # noqa: E402
+
+APP_TITLE = version.title()
+
 
 def app_dir() -> Path:
     """PyInstaller onefile 解包后 __file__ 指向临时目录，用 sys.executable 定位 exe 同目录。"""
@@ -102,7 +108,7 @@ def show_error(message: str) -> None:
     try:
         import ctypes
 
-        ctypes.windll.user32.MessageBoxW(0, message, "Manga Club Translate", 0x10)
+        ctypes.windll.user32.MessageBoxW(0, message, APP_TITLE, 0x10)
         return
     except Exception:
         pass
@@ -111,7 +117,7 @@ def show_error(message: str) -> None:
         "<body style='font-family:sans-serif;padding:32px;background:#fff;color:#222'>"
         "<h2>启动失败</h2><pre style='white-space:pre-wrap'></pre></body>"
     ).replace("</pre>", message.replace("<", "&lt;") + "</pre>")
-    webview.create_window("Manga Club Translate", html=html, width=640, height=360)
+    webview.create_window(APP_TITLE, html=html, width=640, height=360)
     webview.start()
 
 
@@ -141,7 +147,7 @@ def main() -> None:
     server.start()
 
     webview.create_window(
-        "Manga Club Translate",
+        APP_TITLE,
         url,
         width=1280,
         height=860,

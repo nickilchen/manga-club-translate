@@ -30,6 +30,8 @@
   }
   .brand{display:flex;align-items:center;gap:9px;font-weight:650;font-size:15px;letter-spacing:.2px}
   .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--accent)}
+  .brand .ver{font-weight:400;font-size:11px;color:var(--ink3);
+               padding:1px 6px;border:1px solid var(--line);border-radius:20px}
   .lights{display:flex;gap:14px;margin-left:auto;align-items:center;flex-wrap:wrap}
   .light{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink2);white-space:nowrap}
   .light i{width:7px;height:7px;border-radius:50%;background:var(--ink3);display:block}
@@ -257,7 +259,7 @@
 <body>
 
 <div class="top">
-  <div class="brand"><span class="dot"></span>一键汉化</div>
+  <div class="brand"><span class="dot"></span>一键汉化<span class="ver" id="appVer"></span></div>
   <div class="lights">
     <div class="light" id="ltOcr"><i></i><span>OCR</span></div>
     <div class="light" id="ltMt"><i></i><span>离线翻译</span></div>
@@ -1303,6 +1305,7 @@ document.addEventListener('keydown', e => {
   // 大模型服务商预设 + 上次填过的配置（Key 不落盘，重开页面要重新填）
   try {
     const sys = await (await fetch('/api/system')).json();
+    if (sys.version) $('appVer').textContent = 'v' + sys.version;
     LLM_PRESETS = sys.presets || [];
     fillLlmPresets();
     loadLlmLocal();

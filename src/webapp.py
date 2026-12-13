@@ -55,6 +55,7 @@ import manga18_translate as tr
 import manga_gpu
 import manga_pipeline as pipe
 import manga_reader as reader
+import version as app_version
 
 HERE = Path(__file__).resolve().parent
 OUT_DIR = Path(os.environ.get("MANGA_OUT") or (HERE / "outputs")).resolve()
@@ -717,6 +718,8 @@ def api_system():
     except Exception:  # noqa: BLE001
         presets = []
     return {
+        "version": app_version.VERSION,
+        "app_name": app_version.APP_NAME,
         "gpu": manga_gpu.report(),
         "llm": _llm_state(),
         "presets": presets,

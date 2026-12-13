@@ -6,6 +6,9 @@
 
 直接双击 `MangaClub.exe`。首次运行会在 exe 同目录创建 `outputs/`（存放成品）。首次汉化时会自动下载所需模型（约 1GB，国内镜像，仅此一次），之后完全离线可用。
 
+**查看版本**：窗口标题栏、WebUI 顶栏的版本徽标、以及 exe 右键「属性 → 详细信息」里的
+`产品版本/文件版本` 三处都会显示同一个版本号。版本号唯一来源是 `src/version.py`。
+
 ### 引擎说明（默认完整离线）
 
 默认引擎 `localmt`：**本地 RapidOCR 识别 + 本地 NLLB-200 翻译**（英/日/韩 → 中），全程不联网。界面右上角「OCR」「离线翻译」两个绿灯亮起即表示就绪。
@@ -52,6 +55,11 @@ pyinstaller --clean manga-club.spec
 
 - 推送 tag `v*`
 - 手动在 Actions 页面点 Run workflow
+
+**版本号随 tag 自动更新**：推送 `v1.2.0` 这类 tag 时，CI 会先把版本号写回
+`src/version.py`，再打包。所以 Release 里 exe 的文件属性、窗口标题、WebUI 显示的都是
+`1.2.0`。本地手动打包默认显示 `1.0.0`；要指定版本先跑
+`python set_version.py v1.2.0` 再 `pyinstaller --clean manga-club.spec`。
 
 ## 常见问题
 
