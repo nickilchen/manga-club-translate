@@ -1343,6 +1343,14 @@ document.addEventListener('keydown', e => {
   try {
     const sys = await (await fetch('/api/system')).json();
     if (sys.version) $('appVer').textContent = 'v' + sys.version;
+    // 引擎默认值跟后端部署走：CPU webapp 镜像默认 external(local)，
+    // 桌面/源码版默认 localmt。HTML 里硬编码的 selected 只是无后端时的兜底。
+    if (sys.default_engine) {
+      const sel = $('optEngine');
+      if ([...sel.options].some(o => o.value === sys.default_engine)) {
+        sel.value = sys.default_engine;
+      }
+    }
     LLM_PRESETS = sys.presets || [];
     fillLlmPresets();
     loadLlmLocal();

@@ -28,11 +28,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY deploy/requirements-gpu.txt ./
 RUN pip install --no-cache-dir -r requirements-gpu.txt
 
-# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）
-COPY src/webapp.py src/webui.html src/reader.html \
-     src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py \
-     src/manga18_freetrans.py src/manga18_ocr.py src/manga18_local_translate.py \
-     src/manga_llm.py src/manga_gpu.py src/manga_reader.py ./
+# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）。
+# 用 glob 拷全部 .py —— 手列清单曾漏掉 manga_ocr_bridge.py / version.py，
+# 让 local 模式和启动探活都踩坑。全部 .py 合计不到 1MB，全拷一劳永逸。
+COPY src/*.py ./
+COPY src/webui.html src/reader.html ./
 
 ENV MANGA_OUT=/data/outputs \
     MANGA_OCR_URL=http://ocr:8000 \

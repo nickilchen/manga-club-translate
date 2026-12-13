@@ -768,6 +768,10 @@ def api_system():
     return {
         "version": app_version.VERSION,
         "app_name": app_version.APP_NAME,
+        # 前端据此设置引擎下拉框的默认值。CPU webapp 镜像不自带本机 OCR/翻译
+        # 引擎（compose 里 MANGA_OCR_ENGINE=local），必须默认走外部服务，
+        # 否则表单带着硬编码的 localmt 提交，直接报「缺 manga18_ocr.py」。
+        "default_engine": DEFAULT_ENGINE,
         "gpu": manga_gpu.report(),
         "llm": _llm_state(),
         "presets": presets,

@@ -19,11 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY deploy/requirements-webapp.txt ./
 RUN pip install --no-cache-dir -r requirements-webapp.txt
 
-# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）
-COPY src/webapp.py src/webui.html src/reader.html \
-     src/manga_pipeline.py src/manga18_dl.py src/manga18_translate.py \
-     src/manga18_freetrans.py \
-     src/manga_llm.py src/manga_gpu.py src/manga_reader.py ./
+# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）。
+# 用 glob 拷全部 .py，不再逐个列名 —— 之前手列漏了 manga18_ocr.py /
+# manga_ocr_bridge.py / version.py，导致 localmt 报「缺 manga18_ocr」，
+# local 模式也跑不起来。全部 .py 合计不到 1MB，全拷无体积代价，且能从根上
+# 杜绝「引擎切换时漏拷模块」。HTML 模板单独跟进来。
+COPY src/*.py ./
+COPY src/webui.html src/reader.html ./
 
 # CPU 镜像不自带 OCR 推理依赖（rapidocr/onnxruntime 会再涨 ~250MB），
 # 识别交给 ocr 服务：docker-compose 里设 MANGA_OCR_ENGINE=local。
