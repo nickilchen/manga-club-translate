@@ -10,6 +10,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# 与 set_version.py 同理：Windows 控制台默认 cp1252，避免 print 中文时 CI 崩溃。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 import version  # noqa: E402
@@ -61,7 +66,7 @@ def render(v: str = version.VERSION) -> str:
 def main() -> int:
     text = render()
     OUT.write_text(text, encoding="utf-8")
-    print("已生成 %s（版本 %s）" % (OUT, version.VERSION))
+    print("generated %s (version %s)" % (OUT, version.VERSION))
     return 0
 
 

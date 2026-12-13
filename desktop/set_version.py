@@ -15,6 +15,12 @@ import re
 import sys
 from pathlib import Path
 
+# Windows runner 控制台默认 cp1252，打印中文会抛 UnicodeEncodeError 让 CI 失败。
+# 强制 UTF-8，且对无法编码的字符降级为 backslashreplace，保证脚本永不因输出崩溃。
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 SRC = Path(__file__).resolve().parent.parent / "src" / "version.py"
 LINE = re.compile(r'^(VERSION\s*=\s*)["\'][^"\']*["\']\s*$', re.M)
 
@@ -26,7 +32,7 @@ def set_version(path: Path, tag: str) -> str:
     v = version.normalize(tag)
     text = path.read_text(encoding="utf-8")
     if not LINE.search(text):
-        raise ValueError("在 %s 找不到 VERSION = \"...\" 行" % path)
+        raise ValueError("VERSION = \"...\" line not found in %s" % path)
     new_text = LINE.sub(lambda m: m.group(1) + '"%s"' % v, text, count=1)
     path.write_text(new_text, encoding="utf-8")
     return v
@@ -42,7 +48,7 @@ def main(argv=None):
     except (ValueError, OSError) as exc:
         print("✗ %s" % exc, file=sys.stderr)
         return 1
-    print("版本号已设为 %s（%s）" % (v, args.file))
+    print("version set to %s (%s)" % (v, args.file))
     return 0
 
 
