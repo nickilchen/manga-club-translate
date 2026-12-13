@@ -268,7 +268,7 @@
     <div class="light" id="ltSite"><i></i><span>站点</span></div>
     <div class="light" id="ltFont"><i></i><span>字体</span></div>
     <span class="path" id="outPath"></span>
-    <a class="btn sm" href="/reader" target="_blank" rel="noopener" title="书架 + 在线阅读">看书 →</a>
+    <button class="btn sm" onclick="openReader('/reader')" title="书架 + 在线阅读">看书 →</button>
     <button class="btn sm" onclick="openModels()" title="下载离线翻译 / 多语种识别模型">模型下载</button>
     <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
   </div>
@@ -450,8 +450,8 @@
       <span id="jStage">准备中…</span>
       <span class="sp" style="flex:1"></span>
       <span id="jElapsed" style="color:var(--ink3);font-size:12.5px"></span>
-      <a class="btn sm" id="jRead" href="/reader" target="_blank" rel="noopener"
-         style="display:none" title="打开书架，直接看刚汉化的章节">去书架看 →</a>
+      <button class="btn sm" id="jRead" style="display:none"
+              title="打开书架，直接看刚汉化的章节">去书架看 →</button>
       <button class="btn sm" id="btnStop" onclick="stopJob()">停止</button>
     </div>
     <div class="prog" id="jProg"><i></i></div>
@@ -507,6 +507,24 @@
 
 <script>
 const $ = id => document.getElementById(id);
+// 打开阅读器：桌面 exe（pywebview）走 JS API 开新窗口，浏览器走 window.open。
+// target=_blank 在 pywebview 里常被吞掉，必须在 Python 侧显式 create_window。
+function openReader(href) {
+  href = href || '/reader';
+  const inDesktop = !!(window.pywebview && window.pywebview.api && window.pywebview.api.open_reader);
+  if (inDesktop) {
+    try {
+      const ret = window.pywebview.api.open_reader(href);
+      // 新版 pywebview 返回 Promise；旧版可能返回 undefined
+      if (ret && typeof ret.catch === 'function') ret.catch(() => window.open(href, '_blank'));
+    } catch (e) {
+      window.open(href, '_blank');
+    }
+  } else {
+    window.open(href, '_blank');
+  }
+}
+
 const state = {
   manga: null,           // {title,url,cover}
   chapters: [],          // [{number,label,url}]  始终是后端给的升序
@@ -1209,9 +1227,28 @@ async function poll() {
       $('btnStop').disabled = true;
       $('btnRun').disabled = false;
       loadFiles();
+      applyReadLink(d.report);
       if (d.status === 'done') toast('完成：' + (d.report?.manga || '') + ' 出成品了');
     }
   } catch (e) { /* 轮询失败不吵人 */ }
+}
+
+// 翻译完成后：把「去书架看」指向刚翻的那一话，让新话即刻可读。
+// report.chapters 里成功的话没有 error；挑话号最大的（最新）直接定位。
+function applyReadLink(report) {
+  const btn = $('jRead');
+  let href = '/reader';
+  if (report && report.manga) {
+    const done = (report.chapters || []).filter(c => !c.error && c.chapter);
+    if (done.length) {
+      // 话号可能是 "1" / "12.5"，取数值最大的那话（刚翻的通常就是最新话）
+      const latest = done.reduce((a, b) => (parseFloat(b.chapter) > parseFloat(a.chapter) ? b : a));
+      href = '/reader#/r/' + encodeURIComponent(report.manga) + '/' + encodeURIComponent(latest.chapter) + '/1';
+    }
+  }
+  // 先让后端清缓存，保证深链打开时新话已经在书架里
+  fetch('/api/library/refresh', { method: 'POST' }).catch(() => {});
+  btn.onclick = () => openReader(href);
 }
 
 function appendLog(lines) {

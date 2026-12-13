@@ -115,6 +115,25 @@ _LIB_TTL = 15.0
 _LIB_CACHE: Dict[str, Tuple[float, List[dict]]] = {}
 
 
+def invalidate_cache(out_dir: Optional[Path] = None) -> None:
+    """让书架/章节统计缓存立即失效。
+
+    翻译流水线写完新话后调用：15 秒 TTL 内书架本来还会显示旧数据，
+    用户点「去书架看」会看不到刚翻的话。这里直接清掉，保证新话即刻可见。
+    out_dir 为空时清全部；给了目录则只清这一项（键就是 str(out_dir)）。
+    """
+    with _CH_LOCK:
+        if out_dir is None:
+            _LIB_CACHE.clear()
+            _CH_META.clear()
+        else:
+            _LIB_CACHE.pop(str(Path(out_dir)), None)
+            # _CH_META 的键前缀是章节目录路径，产物都在 out_dir 下，逐条清
+            prefix = str(Path(out_dir))
+            for k in [k for k in _CH_META if k[0].startswith(prefix)]:
+                _CH_META.pop(k, None)
+
+
 def _chapter_meta(ch_dir: Path) -> Dict[str, Any]:
     zh = ch_dir / tr.OUT_DIR_NAME
     try:

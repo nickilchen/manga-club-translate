@@ -146,9 +146,29 @@ def main() -> None:
     server = ctx.Process(target=run_server, args=(port,), daemon=True)
     server.start()
 
+    class Api:
+        """暴露给前端 JS：在桌面版里可靠地打开阅读器新窗口。
+
+        网页里 <a target=_blank> 在 pywebview 里不一定会开新窗口（常被吞掉），
+        前端检测到 pywebview 环境后改调这里，由 Python 显式创建窗口。
+        """
+        def open_reader(self, href: str = "/reader"):
+            if not isinstance(href, str) or not href.startswith("/"):
+                href = "/reader"
+            base = f"http://127.0.0.1:{port}"
+            webview.create_window(
+                "书架 · 在线阅读",
+                base + href,
+                width=1180,
+                height=860,
+                min_size=(820, 560),
+                background_color="#FFFFFF",
+            )
+
     webview.create_window(
         APP_TITLE,
         url,
+        js_api=Api(),
         width=1280,
         height=860,
         min_size=(900, 600),

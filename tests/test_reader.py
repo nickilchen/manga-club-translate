@@ -194,3 +194,52 @@ def test_page_sort_key():
     assert tr.page_sort_key(Path("2.jpg")) < tr.page_sort_key(Path("10.jpg"))
     assert reader.chapter_number("Chapter 12.5") == 12.5
     assert reader.chapter_number("中文版") is None
+
+
+# --------------------------------------------------------------------------
+# 翻译完自动进书架：缓存失效
+# --------------------------------------------------------------------------
+def test_cache_hides_new_chapter_until_invalidated(lib: Path):
+    """复现翻译完新话不出现：15 秒 TTL 内书架是旧的，清缓存后立刻可见。"""
+    # 先扫一次，填满书架缓存（此时 2 话）
+    first = reader.scan_library(lib)
+    assert first[0]["chapters"] == 2
+
+    # 模拟翻译流水线新写一话 Chapter 3（带译文）
+    new = lib / "Demo Manga" / "Chapter 3"
+    new.mkdir()
+    (new / "001.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 60)
+    zh = new / tr.OUT_DIR_NAME
+    zh.mkdir()
+    (zh / "001.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 60)
+
+    # 缓存未失效：还是 2 话（这正是用户"翻完了却看不到"的现象）
+    assert reader.scan_library(lib)[0]["chapters"] == 2
+
+    # 失效后：3 话立刻可见
+    reader.invalidate_cache(lib)
+    after = reader.scan_library(lib)
+    assert after[0]["chapters"] == 3
+    assert after[0]["translated_chapters"] == 2
+
+
+def test_invalidate_cache_all(lib: Path):
+    """不传目录时清空所有书架缓存，不影响正确性。"""
+    reader.scan_library(lib)
+    reader.invalidate_cache()
+    assert reader.scan_library(lib)[0]["title"] == "Demo Manga"
+
+
+def test_invalidate_cache_only_target(lib: Path):
+    """只清目标目录的缓存，另一本书不受影响（隔离性）。"""
+    other = lib.parent / "Other"
+    om = other / "Other Book" / "Chapter 1"
+    om.mkdir(parents=True)
+    (om / "001.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 60)
+
+    reader.scan_library(lib)
+    reader.scan_library(other)
+    reader.invalidate_cache(lib)
+    # 两本都还能正确扫出来（清缓存只影响旧条目，不丢数据）
+    assert reader.scan_library(lib)[0]["title"] == "Demo Manga"
+    assert reader.scan_library(other)[0]["title"] == "Other Book"

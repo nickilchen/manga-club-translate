@@ -287,6 +287,9 @@ def _run_job(job: Job) -> None:
             raise RuntimeError("选中的话在这本里一话都找不到（站点章节列表可能变了）")
         picked.sort(key=lambda c: c.number)
         rep = p.run(info, picked)
+        # 新话已经落盘，立刻让书架/章节缓存失效——否则 15 秒 TTL 内
+        # 点「去书架看」还是旧数据，刚翻的话看不到（翻译完自动进书架的关键）。
+        reader.invalidate_cache(OUT_DIR)
         job.report = rep.as_dict()
         job.report["files"] = [f for f in _list_outputs(info.title)]
         if rep.stopped:
@@ -620,10 +623,12 @@ def reader_page():
 
 
 @app.get("/api/library")
-def api_library():
-    """书架：产物目录里所有漫画 + 阅读进度。"""
+def api_library(fresh: bool = False):
+    """书架：产物目录里所有漫画 + 阅读进度。fresh=1 跳过缓存强制重扫。"""
+    if fresh:
+        reader.invalidate_cache(OUT_DIR)
     try:
-        items = reader.scan_library(OUT_DIR)
+        items = reader.scan_library(OUT_DIR, use_cache=not fresh)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"书架扫描失败：{e}")
     prog = reader.read_progress(OUT_DIR).get("items", {})
@@ -631,6 +636,13 @@ def api_library():
         it["progress"] = prog.get(it["title"])
     return {"items": items, "out_dir": str(OUT_DIR),
             "progress": prog, "cache": reader.cache_stats()}
+
+
+@app.post("/api/library/refresh")
+def api_library_refresh():
+    """清掉书架/章节缓存，让刚写完的新话立即可见。"""
+    reader.invalidate_cache(OUT_DIR)
+    return {"ok": True}
 
 
 @app.get("/api/library/{title}")
