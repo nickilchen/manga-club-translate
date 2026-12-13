@@ -19,6 +19,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# 嵌字回图需要中文字体（Pillow 已在 requirements-gpu.txt）。
+# 和 CPU/OCR 镜像保持一致，避免 local_render=self 时 find_cjk_font() 找不到字库。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY deploy/requirements-gpu.txt ./
 RUN pip install --no-cache-dir -r requirements-gpu.txt
 

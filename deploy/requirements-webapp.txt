@@ -3,3 +3,8 @@ uvicorn[standard]>=0.30
 requests>=2.31
 beautifulsoup4>=4.12
 lxml>=5.0
+
+# 嵌字回图（--mode overlay/all，webapp 默认 overlay）硬依赖。
+# manga_pipeline.run() 启动即检查 tr.have_pillow()，缺了直接抛 TranslateError。
+# 服务端出图（local_render=service）也会走到这个检查，所以 webapp 必须自带。
+pillow>=10.0

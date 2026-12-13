@@ -10,6 +10,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# 嵌字回图需要 Pillow（见 requirements-webapp.txt）+ 中文字体。
+# 字体必须和 OCR 镜像一致，否则 local_render=self 时 find_cjk_font() 找不到字库。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY deploy/requirements-webapp.txt ./
 RUN pip install --no-cache-dir -r requirements-webapp.txt
 
