@@ -95,3 +95,45 @@ def test_pick_better_respects_confidence_on_tie():
     second = [o.LineBox((0, 0, 50, 20), "안녕하세요", 0.95)]
     _lang, picked = o.pick_better_lines("ko", first, second)
     assert picked == second
+
+
+# ---- 回归：无空格韩文台词被 guess_kind 误判为 sfx 而丢弃 ----
+# 根因：韩文 OCR 丢词间空格，整句台词变成「一个长词」。旧判据
+# "词数<=2 且 <=12 字符 => sfx" 是给拉丁文拟声词用的，套到韩文上会把
+# 그만좀해라짜증나(8字) 这类正常台词误杀，实测 6 句丢 3 句。
+
+def test_korean_dialog_not_misjudged_as_sfx():
+    """丢空格的韩文台词必须判为 bubble，不能被当拟声词过滤掉。"""
+    dialogs = [
+        "야너어디가?",          # 야, 너 어디 가?
+        "그만좀해라짜증나",      # 그만 좀 해라, 짜증나.
+        "선배저기좀봐요",       # 선배, 저기 좀 봐요.
+        "잠깐만뭔가이상해",      # 잠깐만, 뭔가 이상해.
+        "미안해늦었지?",        # 미안해, 늦었지?
+    ]
+    for d in dialogs:
+        assert o.guess_kind(d, 1) == "bubble", d
+
+
+def test_korean_sfx_still_detected():
+    """韩文拟声词仍应判为 sfx，不能被宽松策略全放过。"""
+    for sfx in ("와우", "하아", "ㅋㅋㅋ", "어어", "으악"):
+        assert o.guess_kind(sfx, 1) == "sfx", sfx
+
+
+def test_latin_sfx_unaffected():
+    """英文拟声词判定不受韩文特判影响。"""
+    for sfx in ("AHL", "Smack", "haa", "…WH-"):
+        assert o.guess_kind(sfx, 1) == "sfx", sfx
+    assert o.guess_kind("BANG!", 1) == "bubble"   # 句读结尾仍算台词
+
+
+def test_multiline_always_bubble():
+    """多行排版一律台词，韩文特判不能覆盖这条。"""
+    assert o.guess_kind("와우", 2) == "bubble"
+
+
+def test_korean_text_detection():
+    """谚文占比判定：纯韩文/含少量拉丁数字都算韩文文本。"""
+    assert o._is_korean_text("야너어디가?")
+    assert o._is_korean_text("OPPA야?") is False   # 拉丁为主不算

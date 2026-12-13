@@ -598,6 +598,20 @@ def _join_lines(parts: Sequence[str]) -> str:
 
 _SENT_END = (".", "!", "?", "…", "。", "！", "？", "」", "』", "”", '"')
 
+# 韩文拟声词/感叹词：短、常带叠字，没有句子词尾。
+# 这些压在画面上，翻出来嵌字很突兀，仍应归为 sfx。
+_KO_SFX = frozenset({
+    "와우", "우와", "와아", "아", "아아", "어", "어어", "응", "음",
+    "으음", "하아", "하암", "헉", "허억", "억", "응?", "ㅋㅋ", "ㅋㅋㅋ",
+    "ㅎㅎ", "ㅎㅎㅎ", "흐응", "으악", "아악", "으으", "휴", "후우",
+    "퍽", "탁", "쿵", "짝", "착", "앗", "어머", "세상에",
+})
+
+def _is_korean_text(core: str) -> bool:
+    """谚文是否占主体（用于给韩文走专用判据）。"""
+    st = char_stats(core)
+    return st["hangul"] >= 2 and st["hangul"] >= max(st["latin"], st["cjk"])
+
 
 def guess_kind(text: str, n_lines: int = 1) -> str:
     """猜这块是气泡台词，还是压在画面上的拟声词／画中字。
@@ -608,6 +622,12 @@ def guess_kind(text: str, n_lines: int = 1) -> str:
 
     猜错的代价很小 —— 默认 --no-sfx 不开时照样翻、照样嵌，kind 只影响
     「要不要翻拟声词」这一个开关。所以宁可宽松一点，把噪声挑出来。
+
+    【韩文特判】韩文 OCR 会丢词间空格，一整句台词变成「一个 8 字的长词」，
+    套用拉丁文的「词数≤2 且≤12 字符 => sfx」会把大量台词误判成拟声词丢掉。
+    韩文是黏着语，台词长短不能按词数判。这里改为宽松保留：
+      · 命中拟声词表 / 极短（≤3 谚文字）/ 纯叠字 => sfx
+      · 其余一律 bubble —— 多翻一个拟声词的代价远小于丢一句台词
     """
     t = (text or "").strip()
     if n_lines >= 2:
@@ -615,6 +635,22 @@ def guess_kind(text: str, n_lines: int = 1) -> str:
     core = t.strip(".-_~*·•=,，、;；:： 　")
     if not core:
         return "sfx"
+
+    # ---- 韩文专用判据 ----
+    if _is_korean_text(core):
+        bare = core.strip("?!.,~… ")
+        han = sum(1 for c in bare if _is_hangul(c))
+        # 只有「明确是拟声词」或「极短」才判 sfx；其余一律当台词保留。
+        # 理由：韩文 OCR 丢空格后，正常台词也是一整串无空格长词，若按拉丁文的
+        # 词数/长度猜 sfx，会误杀大量台词（实测 6 句丢了 3 句）。韩文里多翻一个
+        # 拟声词的代价远小于丢一句台词，所以这里刻意宽松。
+        if bare in _KO_SFX or han <= 3:
+            return "sfx"
+        if han <= 6 and len(set(bare)) <= 2:   # ㅋㅋ / 하하 / 어어 之类叠字
+            return "sfx"
+        return "bubble"
+
+    # ---- 拉丁文 / 其它 ----
     words = [w for w in re.split(r"\s+", core) if w]
     if len(core) <= 4 or (len(words) <= 2 and len(core) <= 12):
         if not any(t.endswith(c) for c in _SENT_END):
