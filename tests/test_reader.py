@@ -243,3 +243,57 @@ def test_invalidate_cache_only_target(lib: Path):
     # 两本都还能正确扫出来（清缓存只影响旧条目，不丢数据）
     assert reader.scan_library(lib)[0]["title"] == "Demo Manga"
     assert reader.scan_library(other)[0]["title"] == "Other Book"
+
+
+# --------------------------------------------------------------------------
+# 书架管理：删除 / 重命名（含路径安全）
+# --------------------------------------------------------------------------
+def test_delete_chapter(lib: Path):
+    m = lib / "Demo Manga"
+    assert (m / "Chapter 2").is_dir()
+    reader.delete_chapter(lib, "Demo Manga", 2)
+    assert not (m / "Chapter 2").exists(), "第 2 话应被删掉"
+    assert (m / "Chapter 1").is_dir(), "其它话不受影响"
+    d = reader.manga_detail(lib, "Demo Manga")
+    assert [c["number"] for c in d["chapters"]] == [1.0]
+
+
+def test_delete_manga(lib: Path):
+    assert (lib / "Demo Manga").is_dir()
+    reader.delete_manga(lib, "Demo Manga")
+    assert not (lib / "Demo Manga").exists()
+
+
+def test_rename_manga(lib: Path):
+    reader.save_progress(lib, "Demo Manga", 2, 1, 3)
+    new = reader.rename_manga(lib, "Demo Manga", "Renamed Book")
+    assert new == "Renamed Book"
+    assert not (lib / "Demo Manga").exists()
+    assert (lib / "Renamed Book" / "Chapter 1").is_dir()
+    # 进度跟着迁到新书名
+    prog = reader.read_progress(lib)["items"]
+    assert "Renamed Book" in prog and "Demo Manga" not in prog
+    # 深链/详情用新书名能取到
+    assert reader.manga_detail(lib, "Renamed Book")["title"] == "Renamed Book"
+
+
+def test_rename_to_existing_fails(lib: Path):
+    (lib / "Other Book" / "Chapter 1").mkdir(parents=True)
+    with pytest.raises(reader.ReaderError):
+        reader.rename_manga(lib, "Demo Manga", "Other Book")
+    assert (lib / "Demo Manga").is_dir(), "失败时原目录还在"
+
+
+def test_manage_rejects_path_traversal(lib: Path):
+    """书名带 / .. 等必须被拒绝，防止删/改名跑出产物目录。"""
+    for bad in ("..", "../evil", "a/b", "a\\b", ""):
+        with pytest.raises(reader.ReaderError):
+            reader.delete_manga(lib, bad)
+        with pytest.raises(reader.ReaderError):
+            reader.rename_manga(lib, "Demo Manga", bad)
+    assert (lib / "Demo Manga").is_dir(), "越界尝试不能删掉正常目录"
+
+
+def test_delete_chapter_missing_raises(lib: Path):
+    with pytest.raises(reader.ReaderError):
+        reader.delete_chapter(lib, "Demo Manga", 999)

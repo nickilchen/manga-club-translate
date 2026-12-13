@@ -89,6 +89,28 @@ img{-webkit-user-drag:none;user-select:none}
   -webkit-box-orient:vertical;overflow:hidden;min-height:34px}
 .card .sub{margin-top:3px;font-size:11px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .sub b{color:var(--ink2);font-weight:500}
+/* 管理态 */
+.card.sel{border-color:var(--acc);box-shadow:0 0 0 2px rgba(91,140,255,.25)}
+.card .mcheck{position:absolute;right:6px;top:6px;width:20px;height:20px;border-radius:6px;
+  border:2px solid #fff;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;
+  color:#fff;font-size:13px;z-index:3;cursor:pointer}
+body.manage .card .mcheck{display:flex}
+.card .mcheck.on{background:var(--acc);border-color:var(--acc)}
+.mbar{display:none;align-items:center;gap:8px;flex-wrap:wrap;width:100%;padding:9px 11px;border-radius:9px;
+  background:var(--bg2);border:1px solid var(--line)}
+body.manage .mbar{display:flex}
+.mbar .grow{flex:1}
+.mbar button{cursor:pointer;border:1px solid var(--line);background:var(--bg3);color:var(--ink);
+  border-radius:8px;padding:7px 12px;font-size:12px}
+.mbar button.danger{color:#ff8a8a;border-color:#5a2e2e}
+.mbar button:disabled{opacity:.4;cursor:default}
+.mini-act{position:absolute;right:5px;bottom:5px;display:none;gap:5px;z-index:3}
+body.manage .mini-act{display:flex}
+.mini-act button{cursor:pointer;border:0;border-radius:6px;padding:4px 8px;font-size:11px;
+  background:rgba(0,0,0,.6);color:#fff}
+.mini-act button.del{background:rgba(150,40,40,.85)}
+.ch-del{margin-left:auto;color:#ff8a8a;font-size:12px;padding:2px 8px;border:1px solid #5a2e2e;
+  border-radius:6px;background:none;cursor:pointer}
 .empty{text-align:center;color:var(--ink3);padding:60px 20px;font-size:13px;line-height:2}
 .empty a{color:var(--acc)}
 
@@ -209,6 +231,15 @@ img{-webkit-user-drag:none;user-select:none}
     </div>
     <button class="btn" id="btnOnline">在线直读</button>
     <button class="btn" id="btnReload" title="重新扫描产物目录">刷新</button>
+    <button class="btn" id="btnManage" title="删除 / 重命名漫画">管理</button>
+  </div>
+  <div class="mbar" id="mbar">
+    <button id="mAll">全选</button>
+    <button id="mRename" disabled>重命名</button>
+    <button id="mDel" class="danger" disabled>删除所选</button>
+    <span class="grow"></span>
+    <span id="mCount" style="font-size:12px;color:var(--ink3)"></span>
+    <button id="mExit">退出管理</button>
   </div>
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" style="display:none"></div>
@@ -266,6 +297,7 @@ const VIEWER = $('viewer'), LIB = $('lib'), BAR = $('bar'), PAGER = $('pager');
 
 const S = {
   lib: [], tab: 'all', q: '',
+  manage: false, selected: new Set(),
   title: '', detail: null, chapter: 0,
   pages: [], idx: 0, mode: 'scroll', variant: 'zh', zoom: 1,
   online: null, progress: {}, token: 0, loading: false,
@@ -427,18 +459,32 @@ function renderGrid() {
     const ph = '<div class="ph" style="' + (it.cover ? 'display:none' : '') + '">' +
                esc(it.title.slice(0, 1)) + '</div>';
     const prog = it.progress ? '<div class="sub">' + esc(progressText(it.progress)) + '</div>' : '';
-    return '<div class="card" data-title="' + esc(it.title) + '">' +
-      '<div class="cv">' + cv + ph + badge + '</div>' +
+    const sel = S.selected.has(it.title);
+    const chk = '<div class="mcheck' + (sel ? ' on' : '') + '" data-chk="' + esc(it.title) + '">' +
+                (sel ? '✓' : '') + '</div>';
+    const acts = '<div class="mini-act">' +
+      '<button data-ren="' + esc(it.title) + '">改名</button>' +
+      '<button class="del" data-del="' + esc(it.title) + '">删除</button></div>';
+    return '<div class="card' + (sel ? ' sel' : '') + '" data-title="' + esc(it.title) + '">' +
+      '<div class="cv">' + cv + ph + badge + chk + acts + '</div>' +
       '<div class="info"><div class="nm">' + esc(it.title) + '</div>' +
       '<div class="sub">' + it.chapters + ' 话 · ' + it.pages + ' 页</div>' + prog + '</div></div>';
   }).join('');
   grid.querySelectorAll('.card').forEach(el => {
-    el.onclick = () => {
-      const it = S.lib.find(x => x.title === el.dataset.title);
+    const title = el.dataset.title;
+    el.onclick = e => {
+      if (S.manage) { toggleSelect(title); return; }
+      const it = S.lib.find(x => x.title === title);
       const p = it && it.progress;
-      goHash('#/r/' + encodeURIComponent(el.dataset.title) + '/' +
+      goHash('#/r/' + encodeURIComponent(title) + '/' +
              (p ? p.chapter : (it ? it.first : 1)) + '/' + (p ? (p.page || 1) : 1));
     };
+  });
+  grid.querySelectorAll('[data-ren]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); renameBook(b.dataset.ren);
+  });
+  grid.querySelectorAll('[data-del]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); delBooks([b.dataset.del]);
   });
 }
 
@@ -459,6 +505,52 @@ function clearFilter() {
   S.q = ''; $('q').value = ''; S.tab = 'all';
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === 'all'));
   renderGrid();
+}
+
+/* ---------------- 书架管理 ---------------- */
+function toggleSelect(title) {
+  if (S.selected.has(title)) S.selected.delete(title); else S.selected.add(title);
+  renderGrid(); updateMbar();
+}
+function updateMbar() {
+  const n = S.selected.size;
+  $('mCount').textContent = n ? '已选 ' + n + ' 本' : '';
+  $('mRename').disabled = n !== 1;
+  $('mDel').disabled = n === 0;
+}
+function setManage(on) {
+  S.manage = on;
+  document.body.classList.toggle('manage', on);
+  $('btnManage').textContent = on ? '完成' : '管理';
+  if (!on) S.selected.clear();
+  updateMbar(); renderGrid();
+}
+async function delBooks(titles) {
+  if (!titles.length) return;
+  const label = titles.length === 1 ? '《' + titles[0] + '》' : titles.length + ' 本漫画';
+  if (!confirm('确定删除 ' + label + ' 吗？\n这会永久删除产物目录和所有话，不可恢复。')) return;
+  let ok = 0, fail = [];
+  for (const t of titles) {
+    try { await api('/api/library/' + encodeURIComponent(t), { method: 'DELETE' }); ok++; }
+    catch (e) { fail.push(t + '：' + e.message); }
+  }
+  S.selected.clear();
+  await loadLibrary(); updateMbar();
+  if (fail.length) toast('删除 ' + ok + ' 本，失败：' + fail[0], 4000);
+  else toast('已删除 ' + ok + ' 本');
+}
+async function renameBook(title) {
+  const nn = prompt('把《' + title + '》改名为：', title);
+  if (nn == null || !nn.trim() || nn.trim() === title) return;
+  try {
+    const d = await api('/api/library/' + encodeURIComponent(title) + '/rename', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: nn.trim() }),
+    });
+    toast('已改名为《' + d.title + '》');
+    S.selected.clear();
+    await loadLibrary(); updateMbar();
+  } catch (e) { toast(e.message, 3500); }
 }
 
 /* ---------------- 打开章节 ---------------- */
@@ -837,19 +929,38 @@ function saveProgress() {
 }
 
 /* ---------------- 目录抽屉 ---------------- */
+async function delChapter(n) {
+  if (!confirm('确定删除《' + S.title + '》第 ' + chapterOf(n) + ' 话吗？\n原图和译文一起删，不可恢复。')) return;
+  try {
+    await api('/api/library/' + encodeURIComponent(S.title) + '/chapter/' + n, { method: 'DELETE' });
+    toast('已删除第 ' + chapterOf(n) + ' 话');
+    // 若删的是当前话，退回书架；否则刷新章节目录
+    if (Math.abs(n - S.chapter) < 1e-6) { goHash('#/'); }
+    else {
+      S.detail = await api('/api/library/' + encodeURIComponent(S.title));
+      renderDrawer();
+    }
+  } catch (e) { toast(e.message, 3500); }
+}
+
 function renderDrawer() {
   const list = $('dwList');
   $('dwTitle').textContent = S.title;
   list.innerHTML = (S.detail.chapters || []).map(c =>
     '<div class="ci' + (Math.abs(c.number - S.chapter) < 1e-6 ? ' on' : '') +
     '" data-n="' + c.number + '"><span class="no">' + chapterOf(c.number) + '</span>' +
-    '<span>' + c.pages + ' 页</span>' + (c.has_zh ? '<span class="tag">中文</span>' : '') + '</div>'
+    '<span>' + c.pages + ' 页</span>' + (c.has_zh ? '<span class="tag">中文</span>' : '') +
+    '<button class="ch-del" data-delch="' + c.number + '">删</button></div>'
   ).join('');
   list.querySelectorAll('.ci').forEach(el => {
-    el.onclick = () => {
+    el.onclick = e => {
+      if (e.target.dataset.delch) return;
       closeDrawer();
       goHash('#/r/' + encodeURIComponent(S.title) + '/' + el.dataset.n + '/1');
     };
+  });
+  list.querySelectorAll('[data-delch]').forEach(b => b.onclick = e => {
+    e.stopPropagation(); delChapter(Number(b.dataset.delch));
   });
   const cur = list.querySelector('.ci.on');
   if (cur) cur.scrollIntoView({ block: 'center' });
@@ -899,6 +1010,24 @@ $('btnOnline').onclick = openOnlineBox;
 $('onlineCancel').onclick = () => $('onlineModal').classList.remove('on');
 $('onlineGo').onclick = submitOnline;
 $('btnReload').onclick = () => { loadLibrary(); toast('已刷新'); };
+$('btnManage').onclick = () => setManage(!S.manage);
+$('mAll').onclick = () => {
+  // 全选/取消：按当前筛选结果（和 renderGrid 同样的过滤）
+  let items = S.lib.slice();
+  if (S.tab === 'zh') items = items.filter(it => it.translated_chapters > 0);
+  if (S.tab === 'src') items = items.filter(it => it.translated_chapters === 0);
+  if (S.q) { const q = S.q.toLowerCase(); items = items.filter(it => it.title.toLowerCase().includes(q)); }
+  const allSel = items.length && items.every(it => S.selected.has(it.title));
+  S.selected.clear();
+  if (!allSel) items.forEach(it => S.selected.add(it.title));
+  renderGrid(); updateMbar();
+};
+$('mExit').onclick = () => setManage(false);
+$('mDel').onclick = () => delBooks(Array.from(S.selected));
+$('mRename').onclick = () => {
+  const first = Array.from(S.selected)[0];
+  if (first) renameBook(first);
+};
 $('q').oninput = e => { S.q = e.target.value.trim(); renderGrid(); };
 document.querySelectorAll('.tab').forEach(t => {
   t.onclick = () => {

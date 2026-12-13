@@ -454,13 +454,13 @@ results = nhentai.search("关键词", save_html=True)
 ### 搜索语法支持
 
 - ✅ 普通关键词：`english`, `中文标题`
-- ✅ 标签搜索：`tag:english`, `tag:big breasts`
+- ✅ 标签搜索：`tag:english`, `tag:chinese`
 - ✅ 作者搜索：`artist:shindol`
 - ✅ 原作搜索：`parody:xxx`
 - ✅ 角色搜索：`character:xxx`
 - ✅ 语言搜索：`language:chinese`, `language:japanese`
-- ✅ 组合搜索：`tag:english tag:schoolgirl`
-- ✅ 排除搜索：`tag:english -tag:lolicon`
+- ✅ 组合搜索：`tag:english tag:chinese`
+- ✅ 排除搜索：`tag:english -tag:ai`
 
 ### 修复的问题
 
@@ -487,7 +487,7 @@ python nhentai_dl.py search "tag:english" --proxy http://127.0.0.1:7890
 python nhentai_dl.py search "artist:shindol" --proxy http://127.0.0.1:7890
 
 # 组合搜索
-python nhentai_dl.py search "tag:english tag:schoolgirl" --proxy http://127.0.0.1:7890
+python nhentai_dl.py search "tag:english tag:chinese" --proxy http://127.0.0.1:7890
 ```
 
 #### 测试脚本
@@ -555,7 +555,7 @@ r'/g/(\d+)/'
 - ✅ `tag:english` - 提取25个结果
 - ✅ `artist:shindol` - 提取作者作品
 - ✅ `177013`（ID搜索） - 直接跳转
-- ⚠️ `飞机杯女神连线中`（中文） - 需要实际测试
+- ⚠️ `示例作品名`（中文） - 需要实际测试
 
 ### 后续改进计划
 

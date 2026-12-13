@@ -1,6 +1,6 @@
 # nhentai.net 下载工具
 
-从 nhentai.net 批量下载本子到本地，支持搜索、断点续传、CBZ 打包。
+从 nhentai.net 批量下载漫画画廊到本地，支持搜索、断点续传、CBZ 打包。
 
 ## 特点
 
@@ -33,7 +33,7 @@ python nhentai_dl.py search "tag:english"
 python nhentai_dl.py search "artist:shindol"
 
 # 组合搜索（空格分隔）
-python nhentai_dl.py search "tag:english tag:big breasts"
+python nhentai_dl.py search "tag:english tag:chinese"
 
 # 使用代理
 python nhentai_dl.py search "english" --proxy http://127.0.0.1:7890
@@ -437,13 +437,13 @@ nhentai 搜索使用三层解析策略，确保最大的成功率：
 
 ### 支持的搜索语法
 
-- **普通关键词**：`english`, `中文标题`, `飞机杯女神连线中`
-- **标签搜索**：`tag:english`, `tag:big breasts`, `tag:schoolgirl`
+- **普通关键词**：`english`, `中文标题`, `示例作品名`
+- **标签搜索**：`tag:english`, `tag:chinese`, `tag:japanese`
 - **作者搜索**：`artist:shindol`, `artist:xxx`
 - **原作搜索**：`parody:xxx`
 - **角色搜索**：`character:xxx`
 - **语言搜索**：`language:chinese`, `language:japanese`
-- **组合搜索**：`tag:english tag:schoolgirl -tag:lolicon`（- 表示排除）
+- **组合搜索**：`tag:english tag:chinese -tag:ai`（- 表示排除）
 
 ### 调试功能
 
@@ -474,7 +474,7 @@ nhentai 搜索使用三层解析策略，确保最大的成功率：
 A: nhentai 主要是英文和日文标题。中文搜索：
 - 如果是中文标题，可能网站上没有对应的中文标题
 - 尝试用英文或日文关键词
-- 使用标签搜索：`tag:chinese`（查找中文本子）
+- 使用标签搜索：`tag:chinese`（查找中文漫画）
 
 **Q: 搜索返回空结果但网页上有？**
 
@@ -483,7 +483,7 @@ A: 可能的原因：
 2. 解析失败：运行 `test_nhentai_search.py` 保存HTML，检查页面结构
 3. 反爬虫：尝试降低请求频率或更换代理
 
-**Q: 如何搜索特定语言的本子？**
+**Q: 如何搜索特定语言的漫画？**
 
 A: 使用语言标签：
 - 英文：`tag:english` 或 `language:english`
@@ -493,7 +493,7 @@ A: 使用语言标签：
 ### 示例
 
 ```bash
-# 搜索英文本子（第一页）
+# 搜索英文漫画（第一页）
 python nhentai_dl.py search "tag:english" --proxy http://127.0.0.1:7890
 
 # 搜索第2页
@@ -506,10 +506,10 @@ python nhentai_dl.py search "tag:english" --page 3 --limit 50 --proxy http://127
 python nhentai_dl.py search "artist:shindol" --proxy http://127.0.0.1:7890
 
 # 组合搜索（英文+校园）
-python nhentai_dl.py search "tag:english tag:schoolgirl" --proxy http://127.0.0.1:7890
+python nhentai_dl.py search "tag:english tag:chinese" --proxy http://127.0.0.1:7890
 
 # 搜索中文标题（如果有的话）
-python nhentai_dl.py search "飞机杯女神连线中" --proxy http://127.0.0.1:7890
+python nhentai_dl.py search "示例作品名" --proxy http://127.0.0.1:7890
 
 # 浏览搜索结果的多页
 python nhentai_dl.py search "tag:chinese" --page 1 --proxy http://127.0.0.1:7890

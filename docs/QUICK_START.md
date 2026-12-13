@@ -12,7 +12,7 @@
 
 **使用：** `manga18_dl.py` + `manga18_gui.py`
 
-### nhentai.net - 适合本子
+### nhentai.net - 单本画廊下载
 - ✅ 单本画廊
 - ✅ 批量下载
 - ✅ 简单快速

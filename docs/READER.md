@@ -16,6 +16,7 @@
 |---|---|
 | 书架 | 自动扫描 `outputs/`，按最近更新排序；显示话数、页数、已汉化话数、读到哪 |
 | 翻译完直达 | 完成后点「去书架看 →」直接打开刚翻的话（深链 `#/r/<书名>/<话>/1`），新话即时可见 |
+| 书架管理 | 点「管理」进入：勾选批量删除、单本改名（进度自动迁移）、章节目录里删单话；均需二次确认，路径越界被拒绝。exe/Web/Docker 三端一致 |
 | 继续阅读 | 顶部一张卡，接着上次的章节和页码 |
 | 三种模式 | 条漫（连续滚动）/ 单页 / 双页 |
 | 原文 ↔ 译文 | 有 `_zh/` 就默认看译文，一键切原文对比 |
@@ -38,6 +39,9 @@
 | GET | `/reader` | 阅读器页面 |
 | GET | `/api/library` | 书架：`{items:[…], progress:{…}}`；`?fresh=1` 跳过缓存强制重扫 |
 | POST | `/api/library/refresh` | 清书架/章节缓存，让刚写完的新话立即可见 |
+| DELETE | `/api/library/{title}` | 删除整部漫画 |
+| DELETE | `/api/library/{title}/chapter/{n}` | 删除某一话 |
+| POST | `/api/library/{title}/rename` | 改名，body `{"title":"新名"}` |
 | GET | `/api/library/{title}` | 某本的章节清单 |
 | GET | `/api/read/chapter?title=&chapter=&variant=zh\|src` | 某话的页清单（含宽高） |
 | GET | `/api/read/online?url=&cookie=` | 解析站点章节，返回代理后的图片地址 |

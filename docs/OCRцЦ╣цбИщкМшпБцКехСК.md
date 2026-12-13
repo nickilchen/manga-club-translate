@@ -147,7 +147,7 @@ x[200,500] y[4051,4104]  BUSINESS...    与上一行间距  -1px
 ```
 MANGA18.CLUB / MANGA18FX.C0M / MANGA18FX.COM
 ReadMangaOnline in EnglishFree
-ReadComic 18+Online For Free
+Read Comic Online For Free
 READMANGAONLINEWITHOUTANNOYINGADS
 ```
 

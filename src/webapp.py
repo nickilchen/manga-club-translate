@@ -48,6 +48,7 @@ from urllib.parse import quote
 
 import requests
 from fastapi import FastAPI, HTTPException, Query, Request
+from pydantic import BaseModel
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
 import manga18_dl as core
@@ -663,6 +664,41 @@ def api_read_chapter(title: str, chapter: float, variant: str = "zh"):
         return reader.chapter_pages(OUT_DIR, title, chapter, variant=variant)
     except reader.ReaderError as e:
         raise HTTPException(404, str(e))
+
+
+# -- 书架管理（删除 / 重命名）-------------------------------------------
+class RenameBody(BaseModel):
+    title: str
+
+
+@app.delete("/api/library/{title}/chapter/{chapter}")
+def api_delete_chapter(title: str, chapter: float):
+    """删掉某一话（原图 + 译文）。"""
+    try:
+        reader.delete_chapter(OUT_DIR, title, chapter)
+    except reader.ReaderError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.delete("/api/library/{title}")
+def api_delete_manga(title: str):
+    """删掉整部漫画（含所有话）。"""
+    try:
+        reader.delete_manga(OUT_DIR, title)
+    except reader.ReaderError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/library/{title}/rename")
+def api_rename_manga(title: str, body: RenameBody):
+    """给漫画改名。"""
+    try:
+        new = reader.rename_manga(OUT_DIR, title, body.title)
+    except reader.ReaderError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "title": new}
 
 
 @app.get("/api/read/online")

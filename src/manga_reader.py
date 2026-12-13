@@ -26,6 +26,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import threading
 import time
@@ -249,6 +250,62 @@ def manga_detail(out_dir: Path, title: str) -> dict:
     cover = _cover_rel(d)
     return {"title": title, "chapters": chapters,
             "cover": ("/api/img?rel=" + urllib.parse.quote(cover, safe="") if cover else "")}
+
+
+def _chapter_dir(out_dir: Path, title: str, chapter: float) -> Tuple[Path, Path]:
+    """解析到某一话的目录，返回 (该漫画目录, 话目录)；带路径校验。"""
+    d = _manga_dir(out_dir, title)
+    if not d.is_dir():
+        raise ReaderError(f"找不到《{title}》")
+    for n, cd in _chapter_dirs(d):
+        if abs(n - float(chapter)) < 1e-6:
+            return d, cd
+    raise ReaderError(f"《{title}》里没有第 {fmt_num(float(chapter))} 话")
+
+
+def delete_chapter(out_dir: Path, title: str, chapter: float) -> None:
+    """删掉某一话（原图 + _zh 译文一起）。book 目录本身保留。"""
+    _, cd = _chapter_dir(out_dir, title, chapter)
+    shutil.rmtree(cd)
+    invalidate_cache(out_dir)
+
+
+def delete_manga(out_dir: Path, title: str) -> None:
+    """删掉整部漫画（含所有话）。"""
+    d = _manga_dir(out_dir, title)
+    if not d.is_dir():
+        raise ReaderError(f"找不到《{title}》")
+    shutil.rmtree(d)
+    invalidate_cache(out_dir)
+
+
+def rename_manga(out_dir: Path, title: str, new_title: str) -> str:
+    """给漫画改名（只改产物目录名，不动里面的话）。返回新书名。"""
+    d = _manga_dir(out_dir, title)
+    if not d.is_dir():
+        raise ReaderError(f"找不到《{title}》")
+    # 新名字复用同样校验：不能有路径分隔符、不能是 . / ..、不能越界
+    nd = _manga_dir(out_dir, new_title)
+    if nd.exists():
+        raise ReaderError(f"已经有《{new_title}》了，换个名字")
+    if nd == d:
+        return title
+    d.rename(nd)
+    # 进度里旧书名的记录迁到新书名（加锁，和 save_progress 保持原子）
+    with _P_LOCK:
+        try:
+            pp = _progress_path(out_dir)
+            if pp.is_file():
+                data = json.loads(pp.read_text(encoding="utf-8"))
+                items = data.get("items", {})
+                if title in items:
+                    items[new_title] = items.pop(title)
+                    data["items"] = items
+                    pp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError):
+            pass  # 进度迁移失败不影响改名本身
+    invalidate_cache(out_dir)
+    return new_title
 
 
 def chapter_pages(out_dir: Path, title: str, chapter: float,
