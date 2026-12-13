@@ -117,6 +117,14 @@ SYSTEM_PROMPT = """你是资深漫画汉化组的翻译。图中是漫画或条�
 - 译文里不要出现换行符，排版由程序处理。
 - 认不清的字直接跳过那一条，绝对不要编造内容。
 - 如果本页文字本来就是中文，则 lang 填 "zh" 且 blocks 为空数组 []。
+
+韩语专项（当 lang 为 ko 时务必遵守，其他语言忽略本条）：
+- 敬语 요/하세요/습니다 用自然中文敬体，半语/平语用简短口语，别一律加「您」。
+- 称呼按关系意译：오빠/언니/누나/형 译「哥哥/姐姐」，선배 译「前辈」（不是「船长」），아저씨/아줌마 译「大叔/大婶」；只有名字才音译。
+- 语气词 야/어이/세상에/헐 译「喂/喂喂/天哪/靠」，不要留韩文或逐字硬翻。
+- 잠깐만 译「等等」不是「一个小时」；짜증나 译「烦死了」不是「骗子」。
+- 韩语常省略主语，中文别硬补「我/你」；相邻半句可能是同一句被 OCR 断开，按整句理解。
+- 拟声词 우와/쿵/툭 译成中文漫画音效，保留感叹号和破折号。
 """
 
 USER_PROMPT = "请按约定格式输出这一页的 JSON。"
@@ -124,6 +132,55 @@ USER_PROMPT_SLICE = (
     "这是同一条漫画条的**第 {i}/{n} 段**（上下还有别的段落，不要猜测被裁掉的部分）。"
     "请只处理这一段里完整可见的文字，按约定格式输出 JSON。"
 )
+
+
+# --------------------------------------------------------------------------
+# 韩文译文保守修正
+# --------------------------------------------------------------------------
+# 参考 manga-image-translator / BallonsTranslator 的术语表思路：韩漫里有一批
+# 高频词，小模型（NLLB-600M）几乎必错（선배→「船长」、잠깐만→「一个小时」）。
+# src/ocr/ko_fix.py 已有同类规则，但那条我只挂在 ocr 容器翻译链路里，主程序的
+# localmt / llm / vision 引擎一直没享受到。这里内置一份，保持自包含——
+# 不再跨模块 import，避免 Docker 镜像 COPY 子目录文件时又漏掉。
+# 改规则时请同步 src/ocr/ko_fix.py 的 DEFAULT_FIXES。
+_KO_TERM_FIXES: dict = {
+    "선배": [(r"船长|舰长|艇长|上尉", "前辈")],
+    "잠깐만": [(r"待点|待一点|等一下点|一个小时|一小时", "等等")],
+    "괜찮아요": [(r"没有问题[。.]?", "没关系")],
+    "그만 좀": [(r"放弃", "住手")],
+    "신경 쓰지 마세요": [(r"别担心|不要担心", "别放在心上")],
+    # 「你是(个)骗子」整句换掉，不能只换词——否则会产出「你是个烦死了」这种病句
+    "짜증나": [(r"你是(一个|个|一)?骗子|你就是(一个|个)?骗子|骗子", "烦死了")],
+}
+_PUA_RE = re.compile(r"[\ue000-\uf8ff]")   # 私用区字符：正常中文译文里绝不会出现
+
+
+def fix_korean_zh(src_text: str, zh: str) -> str:
+    """原文驱动的韩文译文保守修正。只在 src 含对应韩文词时才替换，绝不瞎改。
+
+    做三件事：去私用区乱码、合并整句重复（「等等 等等 等等」→「等等」）、
+    按术语表修已知误译。输入为空或原文非韩文场景调用方不该传进来，但这里
+    也做成幂等：没有命中任何规则时原样返回。
+    """
+    if not zh:
+        return zh
+    out = _PUA_RE.sub("", zh)
+    parts = [p.strip() for p in re.split(r"[\n　 ]+", out.strip()) if p.strip()]
+    if len(parts) > 1 and len(set(parts)) == 1:
+        out = parts[0]
+    # 只压缩多余空白，不动句末标点——正常译文的「。」要原样保留
+    out = re.sub(r"\s{2,}", " ", out).strip()
+    if not out:
+        return ""
+    for term, rules in _KO_TERM_FIXES.items():
+        if term not in (src_text or ""):
+            continue
+        for bad, good in rules:
+            try:
+                out = re.sub(bad, good, out)
+            except re.error:
+                continue
+    return out
 
 
 class TranslateError(RuntimeError):
@@ -2530,6 +2587,11 @@ class Translator:
         mt = self._mt_engine(opt)
         zh = mt.translate([b.text for b in obls], src)
 
+        # 韩文译文保守修正：术语（선배→前辈、잠깐만→等等）+ 去乱码 + 合并重复。
+        # 只对识别出的韩文页生效，英日页、视觉引擎路径都不受影响。
+        if src == "ko":
+            zh = [fix_korean_zh(ob.text, z) for ob, z in zip(obls, zh)]
+
         blocks: List[Block] = []
         no_zh = 0
         for ob, z in zip(obls, zh):
@@ -2591,6 +2653,12 @@ class Translator:
             return lang, [], len(slices)
         merged = per_slice[0][1] if len(per_slice) == 1 else _merge_blocks(
             per_slice, self.cfg.slice_overlap)
+        # 视觉模型直接出的译文也过一遍保守修正（术语 + 乱码 + 重复）。
+        # 只在确实命中误译词时才替换，模型翻对的情况不会被动到。
+        if lang == "ko" and merged:
+            merged = [Block(box=b.box, text=b.text,
+                            zh=fix_korean_zh(b.text, b.zh), kind=b.kind)
+                      for b in merged]
         return lang, merged, len(slices)
 
     @staticmethod
