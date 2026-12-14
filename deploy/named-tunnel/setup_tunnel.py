@@ -78,20 +78,22 @@ class Cloudflare:
         return payload.get("result")
 
 
-def require_account(cf: Cloudflare) -> str:
-    """取 token 可见的账户 id。取不到就明确说明权限问题。"""
+def require_account(cf: Cloudflare, explicit_id: str = "") -> str:
+    """取账户 id。优先用显式传入的（--account-id / CF_ACCOUNT_ID），
+    再退回 /accounts 列表。
+
+    注意：含 Tunnel:Edit 的 token 未必有 Account Settings:Read，
+    /accounts 会返回空，但明确 account id 仍可正常操作隧道。
+    """
+    if explicit_id:
+        return explicit_id.strip()
     accounts = cf.call("GET", "/accounts")
     if not accounts:
         raise TunnelError(
-            "token 看不到任何账户（/accounts 返回空）。\n"
-            "  你当前的 token 很可能只有 Zone:DNS:Edit 权限，建不了命名隧道。\n"
-            "  请新建一个 token，至少包含这 4 项权限：\n"
-            "    Account → Cloudflare Tunnel : Edit\n"
-            "    Account → Account Settings   : Read\n"
-            "    Zone    → DNS                : Edit\n"
-            "    Zone    → Zone               : Read\n"
-            "  Account Resources 选 Include = 你的账户，\n"
-            "  Zone Resources 选 Include = Specific zone = 你的域名。"
+            "无法确定账户 id：/accounts 返回空，且未传 --account-id。\n"
+            "  含 Tunnel:Edit 的 token 常没有 Account Settings:Read，\n"
+            "  /accounts 会为空。请用 --account-id <ID> 或 export CF_ACCOUNT_ID=<ID> 指定。\n"
+            "  所需权限：Account→Cloudflare Tunnel:Edit, Zone→DNS:Edit, Zone→Zone:Read。"
         )
     return accounts[0]["id"]
 
@@ -118,15 +120,78 @@ def ensure_tunnel(cf: Cloudflare, account_id: str, tunnel_name: str) -> str:
     created = cf.call(
         "POST",
         "/accounts/%s/cfd_tunnel" % account_id,
-        {"name": tunnel_name, "config_src": "local"},
+        # cloudflare = 由 API/dashboard 管理 ingress（远端配置），配合
+        # `tunnel run --token` 使用，无需本地 config.yml / credentials.json。
+        {"name": tunnel_name, "config_src": "cloudflare"},
     )
     return created["id"]
 
 
-def fetch_credentials(cf: Cloudflare, account_id: str, tunnel_id: str) -> dict:
+def fetch_tunnel_token(cf: Cloudflare, account_id: str, tunnel_id: str) -> str:
+    """取隧道运行 token（新版 API：GET .../token，返回 JWT 字符串）。
+
+    旧版 .../credentials 端点已被移除（404）。cloudflared 用
+      tunnel --no-autoupdate run --token <token>
+    即可运行，无需 credentials.json。
+    """
     return cf.call(
-        "GET", "/accounts/%s/cfd_tunnel/%s/credentials" % (account_id, tunnel_id)
+        "GET", "/accounts/%s/cfd_tunnel/%s/token" % (account_id, tunnel_id)
     )
+
+
+def get_ingress(cf: Cloudflare, account_id: str, tunnel_id: str) -> list:
+    """读隧道现有 ingress 配置（remote 配置源）。失败返回空列表。"""
+    try:
+        result = cf.call(
+            "GET", "/accounts/%s/cfd_tunnel/%s/configurations" % (account_id, tunnel_id)
+        )
+    except TunnelError:
+        return []
+    if not isinstance(result, dict):
+        return []
+    return (result.get("config") or {}).get("ingress") or []
+
+
+def merge_ingress(ingress: list, full_name: str, service: str) -> list:
+    """把 full_name -> service 合并进 ingress，保留其他规则，404 兜底放最后。
+
+    只动目标 hostname 那一条，其他 hostname（例如 clu）不受影响。
+    """
+    out = []
+    replaced = False
+    for rule in ingress:
+        if rule.get("hostname", "").lower() == full_name.lower():
+            if not replaced:
+                out.append({"hostname": full_name, "service": service})
+                replaced = True
+            # 重复的旧规则丢弃
+            continue
+        if rule.get("service") == "http_status:404":
+            continue  # 兜底稍后统一加
+        out.append(rule)
+    if not replaced:
+        out.append({"hostname": full_name, "service": service})
+    out.append({"service": "http_status:404"})
+    return out
+
+
+def put_ingress(cf: Cloudflare, account_id: str, tunnel_id: str, ingress: list):
+    """写隧道 ingress 配置（remote 配置源）。"""
+    cf.call(
+        "PUT",
+        "/accounts/%s/cfd_tunnel/%s/configurations" % (account_id, tunnel_id),
+        {"config": {"ingress": ingress}},
+    )
+
+
+def write_token(token: str, out_dir: str) -> str:
+    """把 tunnel token 写到文件（权限 0600），供隧道容器读取。"""
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "tunnel.token")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(token.strip() + "\n")
+    return path
 
 
 def find_record(cf: Cloudflare, zone_id: str, full_name: str):
@@ -188,32 +253,6 @@ def apply_dns(cf: Cloudflare, zone_id: str, plan: dict) -> str:
     return "已创建 CNAME" if action == "create" else "已把 A 记录替换为 CNAME"
 
 
-def write_credentials(creds: dict, out_dir: str) -> str:
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "credentials.json")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(creds, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    return path
-
-
-def write_config(out_dir: str, tunnel_id: str, full_name: str, service: str) -> str:
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "config.yml")
-    content = (
-        "tunnel: %s\n"
-        "credentials-file: /etc/cloudflared/credentials.json\n"
-        "ingress:\n"
-        "  - hostname: %s\n"
-        "    service: %s\n"
-        "  - service: http_status:404\n"
-    ) % (tunnel_id, full_name, service)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
-    return path
-
-
 def describe_zone_records(records):
     """只读地列出当前记录，用于 dry-run 审计。"""
     return [
@@ -231,9 +270,9 @@ def run(args) -> int:
     full_name = "%s.%s" % (args.name, args.zone)
     cf = Cloudflare(os.environ.get("CF_API_TOKEN", "").strip())
 
-    # 1. 权限边界：先确认能看到账户，再找 zone。
+    # 1. 权限边界：账户 id（显式传入或自动发现），再找 zone。
     #    这一步失败就整体退出，绝不做半截变更。
-    account_id = require_account(cf)
+    account_id = require_account(cf, args.account_id or os.environ.get("CF_ACCOUNT_ID", ""))
     zone_id = require_zone(cf, args.zone)
 
     # 2. 隧道：按名字复用或新建。新建属于账户级资源，dry-run 时不执行。
@@ -279,11 +318,16 @@ def run(args) -> int:
     else:
         print("\n  复用已有隧道 %s (%s)" % (args.tunnel, tunnel_id))
 
-    creds = fetch_credentials(cf, account_id, tunnel_id)
-    cred_path = write_credentials(creds, args.out)
-    cfg_path = write_config(args.out, tunnel_id, full_name, args.service)
-    print("  已写凭证 %s (权限 0600)" % cred_path)
-    print("  已写配置 %s" % cfg_path)
+    # ingress：把目标域名合并进现有配置（保留 clu 等其他 hostname）
+    ingress = get_ingress(cf, account_id, tunnel_id)
+    merged = merge_ingress(ingress, full_name, args.service)
+    put_ingress(cf, account_id, tunnel_id, merged)
+    print("  已更新 ingress（保留 %d 条原有规则）" % len(ingress))
+
+    # 运行 token（新版 API：GET .../token）
+    token = fetch_tunnel_token(cf, account_id, tunnel_id)
+    token_path = write_token(token, args.out)
+    print("  已写隧道 token %s (权限 0600, %d 字符)" % (token_path, len(token)))
 
     # DNS 计划要用真实 tunnel id 重算（dry-run 时用的是占位符）
     plan = plan_dns(records, full_name, tunnel_id, not args.gray)
@@ -292,13 +336,14 @@ def run(args) -> int:
 
     print("\n== 完成 ==")
     print("  公网地址: https://%s/" % full_name)
-    print("  下一步: 在服务器上 docker compose -f docker-compose.tunnel.yml up -d")
+    print("  下一步: docker compose -f docker-compose.hub.yml -f docker-compose.tunnel.yml up -d")
     return 0
 
 
 def build_parser():
     p = argparse.ArgumentParser(description="路径 B：建命名隧道并把指定子域指向它")
     p.add_argument("--zone", default="nickchen.dpdns.org", help="根域名（zone）")
+    p.add_argument("--account-id", default="", help="Cloudflare Account ID（或 export CF_ACCOUNT_ID）；含 Tunnel 权限但无 Account Settings:Read 的 token 必填")
     p.add_argument("--name", default=DEFAULT_NAME, help="要修改的记录名（默认 clu，可用 clubllm 等；脚本只动这一条）")
     p.add_argument("--tunnel", default="manga-club", help="命名隧道名字")
     p.add_argument("--service", default="http://webapp:8080", help="隧道 ingress 指向的本地服务")

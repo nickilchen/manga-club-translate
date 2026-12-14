@@ -2,15 +2,14 @@
 # 一键把 clubllm.nickchen.dpdns.org 部署到公网（Cloudflare 命名隧道）。
 #
 # 前提：
-#   1. 一个含 4 项权限的新 CF_API_TOKEN（见 README.md 第 1 步）：
-#        Account → Cloudflare Tunnel : Edit
-#        Account → Account Settings   : Read
-#        Zone    → DNS                : Edit
-#        Zone    → Zone               : Read
-#   2. 服务器能出网（不需要开任何入站端口），已装 docker + docker compose。
+#   1. CF_API_TOKEN 含 3 项权限：Account→Cloudflare Tunnel:Edit,
+#      Zone→DNS:Edit, Zone→Zone:Read（无需 Account Settings:Read）。
+#   2. CF_ACCOUNT_ID：账户 ID（含 Tunnel 权限的 token 常看不到 /accounts，需显式给）。
+#   3. 服务器能出网（不需要开任何入站端口），已装 docker + docker compose。
 #
 # 用法（token 只在当前 shell，不写进任何文件）：
-#   export CF_API_TOKEN='<新 token>'
+#   export CF_API_TOKEN='<token>'
+#   export CF_ACCOUNT_ID='<account id>'
 #   export MANGA_TOKEN='<站点访问口令>'
 #   bash deploy/named-tunnel/deploy_clubllm.sh
 set -euo pipefail
@@ -19,20 +18,25 @@ PROJ="$(cd "$DIR/../.." && pwd)"
 
 ZONE="${ZONE:-nickchen.dpdns.org}"
 NAME="${NAME:-clubllm}"
-# 独立隧道名：避免复用 clu 的隧道（复用会把 clu 的 ingress 覆盖掉，导致旧站 404）
+ACCOUNT_ID="${CF_ACCOUNT_ID:-2f8854abed8b61df698e867ba7181247}"
+# 新建独立隧道（remote 配置源，API 管理 ingress）：与现有 clu 隧道完全隔离，
+# 不碰 clu 的 ingress / 正在运行的 cloudflared，clubllm 独占一条隧道。
 TUNNEL="${TUNNEL:-manga-club-llm}"
 SERVICE="${SERVICE:-http://webapp:8080}"
 OUT="$DIR/cloudflared"
 
-echo "[1/4] 校验新 token（需含 Cloudflare Tunnel:Edit 等 4 项权限）"
-: "${CF_API_TOKEN:?请先 export CF_API_TOKEN=<新 token>（见 README.md 第 1 步）}"
+echo "[1/4] 校验 token + account id"
+: "${CF_API_TOKEN:?请先 export CF_API_TOKEN}"
+: "$ACCOUNT_ID"
 
-echo "[2/4] 建隧道 + 把 ${NAME}.${ZONE} 指向它（只改这一条 DNS 记录）"
+echo "[2/4] 把 ${NAME}.${ZONE} 合并进隧道 ${TUNNEL} 的 ingress + 配 DNS（只动这一条记录）"
 python3 "$DIR/setup_tunnel.py" \
-  --zone "$ZONE" --name "$NAME" --tunnel "$TUNNEL" \
-  --service "$SERVICE" --out "$OUT"
+  --zone "$ZONE" --account-id "$ACCOUNT_ID" --name "$NAME" \
+  --tunnel "$TUNNEL" --service "$SERVICE" --out "$OUT"
 
 echo "[3/4] 起服务（ocr + webapp + cloudflared），不映射任何公网端口"
+# cloudflared 官方镜像以 uid 65532 运行；token 文件需归它所有才能读（保持 0600）
+chown 65532:65532 "$OUT/tunnel.token" 2>/dev/null || chmod 644 "$OUT/tunnel.token"
 cd "$PROJ/deploy"
 docker compose -f docker-compose.hub.yml up -d
 docker compose -f docker-compose.hub.yml -f "$DIR/docker-compose.tunnel.yml" up -d

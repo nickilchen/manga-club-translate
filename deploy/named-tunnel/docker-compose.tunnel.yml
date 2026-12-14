@@ -1,16 +1,20 @@
 # 叠加在 deploy/docker-compose.hub.yml 之上（用 -f 指定两个文件）。
-# 作用：追加一个 cloudflared 容器，通过 config.yml 跑命名隧道，连到本机 webapp。
+# 作用：追加一个 cloudflared 容器，用 tunnel token 跑命名隧道，回源到本机 webapp。
 # 不开任何入站端口——隧道是容器主动出网连到 Cloudflare 边缘的。
+#
+# token 由 setup_tunnel.py 写到 ./cloudflared/tunnel.token（权限 0600，已 gitignore）。
+# 新版 API 方式：GET /accounts/{id}/cfd_tunnel/{id}/token 取 JWT，
+# 用 `tunnel run --token` 直接运行，无需 credentials.json / config.yml。
 
 services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: manga-tunnel
     restart: unless-stopped
-    command: tunnel --config /etc/cloudflared/config.yml run
+    command: tunnel --no-autoupdate run --token-file /etc/cloudflared/tunnel.token
     volumes:
-      # setup_tunnel.py 生成的凭证和配置，只读挂载
-      - ./named-tunnel/cloudflared:/etc/cloudflared:ro
+      # setup_tunnel.py 生成的隧道 token，只读挂载
+      - ./named-tunnel/cloudflared/tunnel.token:/etc/cloudflared/tunnel.token:ro
     depends_on:
       webapp:
         condition: service_healthy
