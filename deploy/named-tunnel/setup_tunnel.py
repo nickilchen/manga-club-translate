@@ -32,8 +32,8 @@ import urllib.request
 
 API = "https://api.cloudflare.com/client/v4"
 
-# 生成的目标主机名前缀（脚本只允许改这一条记录）
-RECORD_NAME = "clu"
+# 默认记录名。可用 --name 覆盖（例如 clubllm），脚本每次只动这一条记录。
+DEFAULT_NAME = "clu"
 
 
 class TunnelError(Exception):
@@ -262,10 +262,10 @@ def run(args) -> int:
     ))
     print("  目标主机名  : %s" % full_name)
     print("  ingress     : %s" % args.service)
-    print("  clu 现记录  : %s" % json.dumps(describe_zone_records(records), ensure_ascii=False))
-    print("  clu 变更    : %s" % json.dumps(
+    print("  %s 现记录  : %s" % (args.name, json.dumps(describe_zone_records(records), ensure_ascii=False)))
+    print("  %s 变更    : %s" % (args.name, json.dumps(
         {k: v for k, v in plan.items() if k != "old"}, ensure_ascii=False
-    ))
+    )))
     print("  其他记录    : 不读取、不修改")
 
     if args.dry_run:
@@ -297,24 +297,19 @@ def run(args) -> int:
 
 
 def build_parser():
-    p = argparse.ArgumentParser(description="路径 B：建命名隧道并把 clu 子域指向它")
+    p = argparse.ArgumentParser(description="路径 B：建命名隧道并把指定子域指向它")
     p.add_argument("--zone", default="nickchen.dpdns.org", help="根域名（zone）")
-    p.add_argument("--name", default=RECORD_NAME, help="要修改的记录名（默认 clu，脚本只动这一条）")
+    p.add_argument("--name", default=DEFAULT_NAME, help="要修改的记录名（默认 clu，可用 clubllm 等；脚本只动这一条）")
     p.add_argument("--tunnel", default="manga-club", help="命名隧道名字")
     p.add_argument("--service", default="http://webapp:8080", help="隧道 ingress 指向的本地服务")
     p.add_argument("--out", default="cloudflared", help="凭证与配置输出目录")
-    p.add_argument("--gray", action="store_true", help="clu 记录用灰云（DNS only），默认橙云代理")
+    p.add_argument("--gray", action="store_true", help="目标记录用灰云（DNS only），默认橙云代理")
     p.add_argument("--dry-run", action="store_true", help="只审计计划，不做任何变更")
     return p
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    if args.name != RECORD_NAME:
-        print(
-            "警告: --name=%s 非默认值。本脚本设计上只应改 clu 一条记录。" % args.name,
-            file=sys.stderr,
-        )
     try:
         return run(args)
     except TunnelError as exc:
