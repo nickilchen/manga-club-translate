@@ -939,7 +939,11 @@ def _model_worker(ids: List[str]) -> None:
                 continue
             log(f"[{i}/{len(ids)}] {cat['name']}")
 
-            def prog(done: int, total: int, _mid=mid) -> None:
+            def prog(done: int, total: int, index: int = 0, count: int = 0,
+                     rel: str = "", _mid=mid) -> None:
+                # on_progress 由 ensure_models 以 5 个位置参数调用：
+                #   (done_bytes, total_bytes, index, count, rel)
+                # 这里全部收下，只取前两个更新进度，其余忽略。
                 with MODEL_DL_LOCK:
                     MODEL_DL["done_bytes"] = done
                     MODEL_DL["total_bytes"] = total

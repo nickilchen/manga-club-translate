@@ -148,21 +148,40 @@ def test_apply_dns_keep_issues_no_write():
     assert fake.calls == []
 
 
-def test_write_credentials_permissions_and_content(tmp_path):
-    creds = {"account_tag": "a", "tunnel_secret": "s", "tunnel_id": "t"}
-    path = st.write_credentials(creds, str(tmp_path / "out"))
+def test_write_token_permissions_and_content(tmp_path):
+    """新版 API 用 tunnel token（JWT 字符串），写成 0600 的单行文件。"""
+    token = "eyJhIjoiYWJjIiwidCI6InRpZDkiLCJzIjoic2VjcmV0In0="
+    path = st.write_token(token, str(tmp_path / "out"))
     mode = stat.S_IMODE(os.stat(path).st_mode)
     assert mode == 0o600
-    assert json.loads(Path(path).read_text(encoding="utf-8")) == creds
+    assert Path(path).read_text(encoding="utf-8").strip() == token
 
 
-def test_write_config_content(tmp_path):
-    path = st.write_config(str(tmp_path / "out"), "tid9", "clu.nickchen.dpdns.org", "http://webapp:8080")
-    txt = Path(path).read_text(encoding="utf-8")
-    assert "tunnel: tid9" in txt
-    assert "hostname: clu.nickchen.dpdns.org" in txt
-    assert "service: http://webapp:8080" in txt
-    assert "http_status:404" in txt
+def test_merge_ingress_keeps_other_hosts():
+    """把新域名合并进 ingress 时，原有 hostname（如 clu）必须保留。"""
+    existing = [
+        {"hostname": "clu.nickchen.dpdns.org", "service": "http://webapp:8080"},
+        {"service": "http_status:404"},
+    ]
+    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://webapp:8080")
+    hosts = [r.get("hostname") for r in merged if r.get("hostname")]
+    assert "clu.nickchen.dpdns.org" in hosts
+    assert "clubllm.nickchen.dpdns.org" in hosts
+    # 404 兜底必须且只能在最后
+    assert merged[-1]["service"] == "http_status:404"
+    assert sum(1 for r in merged if r.get("service") == "http_status:404") == 1
+
+
+def test_merge_ingress_replaces_same_host():
+    """同一 hostname 重复配置时只保留一条，避免规则冲突。"""
+    existing = [
+        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://old:8080"},
+        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://dup:8080"},
+    ]
+    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://new:8080")
+    rules = [r for r in merged if r.get("hostname") == "clubllm.nickchen.dpdns.org"]
+    assert len(rules) == 1
+    assert rules[0]["service"] == "http://new:8080"
 
 
 def test_dry_run_makes_no_write(tmp_path, monkeypatch):

@@ -2110,6 +2110,10 @@ class Translator:
         self._ppocr_disabled = False    # 同上，PP-OCRv6 那条路单独记
         self._umi_disabled = False      # 同上，Umi-OCR 那条路单独记
         self._local_disabled = False    # 同上，本地汉化服务那条路单独记
+        # 本机 RapidOCR 装没装：CPU webapp 镜像故意不带（识别交给 ocr 服务）。
+        # 只探一次，避免每页重复 import。
+        self._local_ocr_checked = False
+        self._local_ocr_ok = False
         # 本地服务直接出的成品图（opt.service_render 时才用），按页暂存，用完即删
         self._svc_img: Dict[Path, bytes] = {}
         # service 出图失败时才惰性加载的兜底字体（正常情况下走不到）
@@ -2377,7 +2381,22 @@ class Translator:
             self._mt = tr
             return tr
 
-    # -- 单页 -------------------------------------------------------------
+    def _local_ocr_available(self) -> bool:
+        """本机 RapidOCR 是否可用（只探一次）。
+
+        CPU webapp 镜像刻意不装 rapidocr/onnxruntime（省 ~250MB），识别
+        交给 ocr 服务。这时 localmt/ocr/llm 的「本机识别」路线走不通，
+        需要自动改走 ocr 服务，而不是整话失败。
+        """
+        if not self._local_ocr_checked:
+            try:
+                import manga18_ocr as ocr
+                self._local_ocr_ok = bool(ocr.have_engine())
+            except Exception:  # noqa: BLE001
+                self._local_ocr_ok = False
+            self._local_ocr_checked = True
+        return self._local_ocr_ok
+
     def _ask_page(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
         """翻译一页。按引擎分派。"""
         if opt.use_local:
@@ -2392,7 +2411,14 @@ class Translator:
             # 最高准确率档：服务端漫画 VLM 逐气泡识别原文，LLM 只管翻译。
             return self._ask_page_llm_hq(path, opt)
         if opt.use_ocr or opt.use_localmt or opt.use_llm:
-            # 三条路共用本地 OCR 识别链，翻译在 _mt_engine 里按引擎切换
+            # 三条路共用「识别 → 翻译」链，翻译在 _mt_engine 里按引擎切换。
+            # 本机没装 RapidOCR（CPU 镜像）时改走 ocr 服务：不预先探活
+            # （服务忙时 /health 会排队超时，误判成不可用），交给
+            # _ask_page_local / _ask_page_llm_hq 自己探活并给人话错误。
+            if not self._local_ocr_available():
+                if opt.use_llm:
+                    return self._ask_page_llm_hq(path, opt)
+                return self._ask_page_local(path, opt)
             return self._ask_page_ocr(path, opt)
         return self._ask_page_vision(path, opt)
 
@@ -2471,8 +2497,15 @@ class Translator:
         （抹字、嵌字、缓存、TXT/JSON）认的只有 Block，一个字都不用改。
         """
         if self._local_disabled:
-            # 本章前面已经判定服务不可用，剩下的页别再一页一页地等超时
-            return self._ask_page_ocr(path, opt)
+            # 本章前面已经判定服务不可用，剩下的页别再一页一页地等超时。
+            # 本机也没装 RapidOCR（CPU 镜像）时，直接给出真实原因，
+            # 而不是掉进 _ask_page_ocr 报「本地 OCR 引擎还没装」误导人。
+            if self._local_ocr_available():
+                return self._ask_page_ocr(path, opt)
+            raise TranslateError(
+                "ocr 服务不可用，且本机没装 RapidOCR。\n"
+                "  请确认 ocr 容器在跑（docker ps | grep manga-ocr），\n"
+                "  且 MANGA_OCR_URL 指向它（CPU 镜像默认 http://ocr:8000）。")
 
         try:
             eng = self._local_engine(opt)
@@ -2481,8 +2514,13 @@ class Translator:
                 raise
             self._local_disabled = True
             self.log(f"  · 本地汉化服务不可用（{type(e).__name__}: {str(e).splitlines()[0]}）")
-            self.log("    本章改用本地 RapidOCR 识别 + 免费翻译接口兜底")
-            return self._ask_page_ocr(path, opt)
+            if self._local_ocr_available():
+                self.log("    本章改用本地 RapidOCR 识别 + 免费翻译接口兜底")
+                return self._ask_page_ocr(path, opt)
+            raise TranslateError(
+                "ocr 服务连不上，且本机没装 RapidOCR。\n"
+                "  请确认 ocr 容器在跑（docker ps | grep manga-ocr），\n"
+                "  且 MANGA_OCR_URL 指向它（CPU 镜像默认 http://ocr:8000）。") from e
 
         try:
             data = path.read_bytes()
