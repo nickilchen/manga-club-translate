@@ -10,8 +10,9 @@ import manga18_translate as tr
 # -- 已知误译修正 ---------------------------------------------------------
 
 def test_senpai_not_captain():
-    """上一轮诊断：선배 被 NLLB 翻成「船长」。"""
+    """上一轮诊断：선배 被 NLLB 翻成「船长」；小模型还会翻成「学长」。"""
     assert tr.fix_korean_zh("선배, 저기 좀 봐요", "船长,看看那边") == "前辈,看看那边"
+    assert tr.fix_korean_zh("선배, 저기 좀 봐요", "学长，你看那边") == "前辈，你看那边"
 
 
 def test_wait_not_one_hour():
