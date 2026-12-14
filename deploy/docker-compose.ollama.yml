@@ -1,0 +1,45 @@
+# 叠加在 docker-compose.hub.yml(+ named-tunnel/docker-compose.tunnel.yml)之上。
+# 作用：
+#   1. 追加一个 ollama 容器，复用宿主机已下载的 ~/.ollama/models（模型不用重下）
+#   2. 把 webapp 切到 engine=llm + LLM 参数，OCR 仍走 ocr 容器，翻译走本机 LLM
+#
+# 用法（三个文件叠加，OLLAMA_HOST 为模型目录）：
+#   docker compose -f docker-compose.hub.yml \
+#     -f named-tunnel/docker-compose.tunnel.yml \
+#     -f docker-compose.ollama.yml up -d
+#
+# 前端使用：引擎选「大模型翻译」，勾选「极致精度 / llm_hq」。
+# 说明：CPU hub 镜像无 RapidOCR，engine=llm 时必须让 OCR 走 ocr 容器，
+#       所以走 llm_hq 模式（OCR→ocr 容器 /ocr/hq，翻译→LLM）。
+
+services:
+  # ---------- 本机大模型（OpenAI 兼容接口）----------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: manga-ollama
+    restart: unless-stopped
+    volumes:
+      # 复用宿主机已下载的模型（qwen2.5:7b 约 4.7G），不重复下载
+      - ${OLLAMA_MODELS_HOST:-/root/.ollama/models}:/root/.ollama/models
+    # CPU 推理；如宿主有 NVIDIA GPU 可改用 deploy/docker-compose.ollama.gpu.yml
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: 30m
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 5
+
+  # ---------- 覆盖 webapp：切到 LLM 引擎 ----------
+  webapp:
+    environment:
+      MANGA_OCR_ENGINE: "llm"
+      MANGA_LLM_PROVIDER: "ollama"
+      MANGA_LLM_BASE: "http://ollama:11434/v1"
+      MANGA_LLM_MODEL: "qwen2.5:7b"
+      # MANGA_LLM_KEY 留空即可（本机 Ollama 无需 key）
+    depends_on:
+      ollama:
+        condition: service_healthy
