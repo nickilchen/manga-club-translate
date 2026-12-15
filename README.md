@@ -50,7 +50,7 @@
 
 ---
 
-## 三种使用方式
+## 四种使用方式
 
 ### 1. Docker Web（服务端，功能最全）
 
@@ -69,13 +69,36 @@ docker compose -f deploy/docker-compose.gpu.yml up -d --build
 
 预构建镜像：`nickill/manga-club-webapp`、`nickill/manga-club-ocr`。
 
-### 2. Windows exe（桌面壳）
+### 2. 本机命令行（无 Docker，直接跑源码）
+
+已装好 Python 依赖（`deploy/requirements-webapp.txt` + `src/ocr/requirements.txt`）、
+OCR/翻译模型放在 `src/ocr/models/`、本机有 Ollama 时，可以直接用命令行起服务：
+
+```bash
+cp deploy/.env.example deploy/.env    # 配 MANGA_TOKEN 等
+bash deploy/start-local.sh            # 启动 Ollama + OCR(8000) + Web(8080) + 隧道(可选)
+bash deploy/stop-local.sh             # 停止
+```
+
+`start-local.sh` 会依次拉起：
+
+| 进程 | 端口 | 说明 |
+|---|---|---|
+| `ollama serve` | 127.0.0.1:11434 | 大模型翻译（`MANGA_LLM_MODEL`，默认 qwen2.5:7b） |
+| `src/ocr/app.py` | 127.0.0.1:8000 | OCR 服务，模型在 `src/ocr/models/` |
+| `src/webapp.py` | 0.0.0.0:8080 | Web 控制台 |
+| `cloudflared` | — | 公网隧道，`deploy/named-tunnel/cloudflared/tunnel.token` 存在才启动 |
+
+pid 记在 `deploy/.run/`，日志在 `deploy/logs/`。前端引擎选「大模型翻译」并勾选
+「极致精度 / llm_hq」（OCR 走 8000 服务、翻译走 Ollama）。
+
+### 3. Windows exe（桌面壳）
 
 exe 是一个 WebView 桌面窗口，连接后端的 Web 服务。因为核心依赖（OCR / torch）体积大且不适合塞进 exe，桌面端走「瘦客户端 + 服务端」模式。
 
 见 [desktop/README.md](desktop/README.md)。
 
-### 3. Android APK（WebView 壳）
+### 4. Android APK（WebView 壳）
 
 APK 是 Android WebView 壳，加载同一个 Web 服务地址，默认直接进阅读器。
 

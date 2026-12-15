@@ -30,6 +30,10 @@ _t_*/
 # Docker
 .env
 
+# 本机命令行启动的运行文件（pid / 日志）
+deploy/.run/
+deploy/logs/
+
 # Gradle / Android 构建产物
 .gradle/
 mobile/build/
