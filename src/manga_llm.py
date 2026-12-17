@@ -102,6 +102,8 @@ PROVIDERS: Dict[str, Provider] = {
                  "gemini-2.0-flash", vision=True, note="OpenAI 兼容层", keys_url="https://aistudio.google.com/apikey"),
         Provider("ollama", "Ollama（本机）", "http://127.0.0.1:11434/v1", "qwen2.5:7b",
                  vision=True, local=True, note="本机 GPU 推理，不联网、不花钱"),
+        Provider("qwenputer", "Qwenputer（本机）", "http://127.0.0.1:11435/v1", "qwenputer-fs",
+                 local=True, note="Qwen3.5-4B 实验模型（deploy/llm_server.py，CPU 较慢）"),
         Provider("vllm", "vLLM（本机/内网）", "http://127.0.0.1:8000/v1",
                  "Qwen/Qwen2.5-7B-Instruct", local=True, note="吞吐最高，适合批量汉化"),
         Provider("lmstudio", "LM Studio（本机）", "http://127.0.0.1:1234/v1", "local-model",

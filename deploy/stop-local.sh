@@ -31,5 +31,6 @@ echo "== 停止 manga-club-translate 本机进程 =="
 stop_one tunnel
 stop_one webapp
 stop_one ocr
+stop_one qwenputer
 stop_one ollama
 echo "== 完成 =="

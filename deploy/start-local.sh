@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # 本机（非 Docker）命令行启动 manga-club-translate
 #
-# 启动 4 个进程，pid 记在 deploy/.run/，日志写 deploy/logs/：
+# 启动 5 个进程，pid 记在 deploy/.run/，日志写 deploy/logs/：
 #   1. ollama serve      —— 大模型翻译（127.0.0.1:11434，需已安装 ollama 并拉过模型）
-#   2. src/ocr/app.py    —— OCR 服务（127.0.0.1:8000，模型放 src/ocr/models/）
-#   3. src/webapp.py     —— Web 控制台（0.0.0.0:8080）
-#   4. cloudflared       —— 公网隧道（可选，有 tunnel.token 才启动）
+#   2. llm_server.py     —— Qwenputer 本机推理（127.0.0.1:11435，可选，有模型目录才启动）
+#   3. src/ocr/app.py    —— OCR 服务（127.0.0.1:8000，模型放 src/ocr/models/）
+#   4. src/webapp.py     —— Web 控制台（0.0.0.0:8080）
+#   5. cloudflared       —— 公网隧道（可选，有 tunnel.token 才启动）
 #
 # 用法：
 #   bash deploy/start-local.sh     # 启动（已启动的会跳过）
@@ -44,6 +45,9 @@ MANGA_DEVICE="${MANGA_DEVICE:-auto}"
 MANGA_LLM_KEY="${MANGA_LLM_KEY:-}"
 MANGA_LLM_GLOSSARY="${MANGA_LLM_GLOSSARY:-}"
 TOKEN_FILE="$DIR/named-tunnel/cloudflared/tunnel.token"
+QWENPUTER_PORT="${QWENPUTER_PORT:-11435}"
+QWENPUTER_MODEL_DIR="${QWENPUTER_MODEL_DIR:-/workspace/models/qwenputer-fs}"
+LLM_VENV_PY="$DIR/.venv-llm/bin/python"
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -81,6 +85,28 @@ start_ollama() {
       ollama serve >>"$LOG_DIR/ollama.log" 2>&1 ) &
   echo $! > "$RUN_DIR/ollama.pid"
   wait_http "http://127.0.0.1:$OLLAMA_PORT/api/tags" 30 "Ollama"
+}
+
+# ---------- 1.5 Qwenputer 本机推理服务（可选） ----------
+start_qwenputer() {
+  if alive "$RUN_DIR/qwenputer.pid"; then
+    echo "  Qwenputer 已在运行（pid $(cat "$RUN_DIR/qwenputer.pid")）"
+    return 0
+  fi
+  if curl -fsS --max-time 2 "http://127.0.0.1:$QWENPUTER_PORT/health" >/dev/null 2>&1; then
+    echo "  Qwenputer 已在运行（外部进程），跳过"
+    return 0
+  fi
+  if [ ! -d "$QWENPUTER_MODEL_DIR" ] || [ ! -x "$LLM_VENV_PY" ]; then
+    echo "  跳过 Qwenputer：缺模型目录（$QWENPUTER_MODEL_DIR）或 venv（$LLM_VENV_PY）"
+    return 0
+  fi
+  echo "  启动 Qwenputer 推理服务（端口 $QWENPUTER_PORT，加载约 22GB，需几十秒）..."
+  ( cd "$PROJ" && exec nohup "$LLM_VENV_PY" deploy/llm_server.py \
+      --model "$QWENPUTER_MODEL_DIR" --served-name qwenputer-fs \
+      --host 127.0.0.1 --port "$QWENPUTER_PORT" >>"$LOG_DIR/qwenputer.log" 2>&1 ) &
+  echo $! > "$RUN_DIR/qwenputer.pid"
+  wait_http "http://127.0.0.1:$QWENPUTER_PORT/health" 300 "Qwenputer 推理服务"
 }
 
 # ---------- 2. OCR 服务 ----------
@@ -151,6 +177,7 @@ start_tunnel() {
 
 echo "== 启动 manga-club-translate（本机进程，非 Docker）=="
 start_ollama
+start_qwenputer
 start_ocr
 start_web
 start_tunnel

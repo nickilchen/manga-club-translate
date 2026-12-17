@@ -45,3 +45,6 @@ src/models/
 src/ocr/models/
 *.onnx
 src/ocr/.vlvenv/
+
+# 本机大模型推理 venv（deploy/llm_server.py 用）
+deploy/.venv-llm/
