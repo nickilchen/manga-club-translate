@@ -569,3 +569,18 @@ def test_ask_page_v3_falls_back_when_korean_ratio_too_low(monkeypatch, tmp_path)
                         lambda path, opt: hit.setdefault("x", 1) and ("en", [], 1))
     lang, _blocks, _n = t._ask_page_v3(p, tr.TranslateOptions(engine="v3"))
     assert hit.get("x") == 1 and lang == "en"
+
+
+def test_tri_model_spec_includes_chat_template():
+    """Tri 仓库把模板单独放 chat_template.jinja，下载清单必须带上它。"""
+    files = [f[0] for f in v3.MODEL_SPECS["tri"]["files"]]
+    assert any(f.endswith("chat_template.jinja") for f in files)
+    assert any(f.endswith("model-00001-of-00002.safetensors") for f in files)
+
+
+def test_tri_translator_reports_missing_model(tmp_path):
+    """没下 Tri 时给出可操作的提示，而不是让 transformers 抛底层异常。"""
+    t = v3.TriTranslator(str(tmp_path / "tri18b"))
+    with pytest.raises(v3.V3Error) as ei:
+        t.translate(["안녕"])
+    assert "未下载" in str(ei.value) and "download tri" in str(ei.value)

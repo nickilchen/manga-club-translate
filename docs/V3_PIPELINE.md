@@ -29,7 +29,7 @@
 | `ft` | `manga_ft/` | 1.6 GB | 气泡外拟声词 / 艺术字 OCR（PaddleOCR-VL 微调） | 回退 Qota |
 | `sam` | `sam_vit_b.pth` | 375 MB | 字形级分割 SAM ViT-B | 回退笔画/墨迹 mask |
 | `lama` | `lama_fp32.onnx` | 208 MB | 背景修复 LaMa ONNX | 回退 OpenCV TELEA |
-| `tri` | `tri18b/` | 7.2 GB | 方案自带的 Tri-1.8B 翻译模型 | 用站点 LLM / NLLB / 免费链即可，一般不需要 |
+| `tri` | `tri18b/` | 7.2 GB | 方案自带的 Tri-1.8B 翻译模型（韩→中） | 想完全复刻原方案质量时用；否则站点 LLM / NLLB / 免费链即可 |
 
 下载方式（三选一，都会走 hf-mirror 镜像回退与断点续传）：
 
@@ -46,8 +46,9 @@ python3 src/manga_v3.py status
 # 3) 网页：设置 → 模型管理 → 勾选「v3 · …」下载
 ```
 
-> **内存提示**：Tri-1.8B 以 bf16 加载约需 7.2 GB 内存，8 GB 容器里不要开它；
-> 用站点 LLM（如 Ollama `qwen2.5:7b`）或 NLLB 翻译即可。SAM+LaMa 峰值约 2 GB。
+> **内存提示**：Tri-1.8B 仓库是 fp32（7.2 GB），加载时按 bf16 物化（约 3.6 GB，走 mmap），
+> 8 GB 容器实测可用：首次加载约 18 秒，每句生成约 3.6 秒；但**不要和 Ollama `qwen2.5:7b`
+> 同时加载**（两者合计会挤爆 8 GB）。SAM+LaMa 峰值约 2 GB。
 
 ## 依赖
 
@@ -57,6 +58,8 @@ pip install -r deploy/requirements-webapp.txt -r deploy/requirements-v3.txt
 
 `requirements-v3.txt` 主要多出：`onnxruntime`、`opencv-python-headless`、
 `segment-anything`、`torch`、`transformers`、`accelerate`、`safetensors`。
+其中 `accelerate` 是 Tri-1.8B 用 `device_map="cpu"` 低内存加载所必需；分词器没带
+聊天模板时，代码会自动读取模型目录里的 `chat_template.jinja`。
 其中 `segment-anything` 只有用 SAM 时才需要；没装时流水线会自动回退笔画 mask
 并在日志里提示，不影响出图。
 

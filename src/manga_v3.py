@@ -146,11 +146,12 @@ MODEL_SPECS: Dict[str, Dict] = {
         "desc": "v3.2 原方案翻译模型。可选：站点一般直接用 LLM / NLLB，不需要它。",
         "size": 7_237_000_000, "required": False,
         "files": [(f"{TRI_REL}/{f}", f"{_TRI_BASE}/{f}", sz) for f, sz in (
+            ("chat_template.jinja", 100),
             ("config.json", 100), ("generation_config.json", 50),
-            ("model-00001-of-00002.safetensors", 4_500_000_000),
-            ("model-00002-of-00002.safetensors", 2_000_000_000),
+            ("model-00001-of-00002.safetensors", 4_988_000_000),
+            ("model-00002-of-00002.safetensors", 2_249_000_000),
             ("model.safetensors.index.json", 100), ("special_tokens_map.json", 50),
-            ("tokenizer.json", 5_000_000), ("tokenizer_config.json", 100))],
+            ("tokenizer.json", 9_000_000), ("tokenizer_config.json", 100))],
     },
 }
 
@@ -1355,7 +1356,21 @@ class TriTranslator:
                     f"llm / localmt / free / auto")
             import torch
             from transformers import AutoModelForCausalLM, AutoTokenizer
+            from transformers.utils import logging as hf_logging
+            hf_logging.set_verbosity_error()
+            hf_logging.disable_progress_bar()
             self._tok = AutoTokenizer.from_pretrained(str(self.dir))
+            # 仓库把模板单独放在 chat_template.jinja，旧版 transformers 不会自动读；
+            # 分词器没带模板时手动补上，否则 apply_chat_template 直接报错
+            if not getattr(self._tok, "chat_template", None):
+                tpl = self.dir / "chat_template.jinja"
+                if tpl.is_file():
+                    self._tok.chat_template = tpl.read_text(encoding="utf-8")
+            if not getattr(self._tok, "chat_template", None):
+                self._tok.chat_template = (
+                    "{% for m in messages %}{{'<|im_start|>' + m['role'] + '\\n' + "
+                    "m['content'] + '<|im_end|>' + '\\n'}}{% endfor %}"
+                    "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}")
             self._model = AutoModelForCausalLM.from_pretrained(
                 str(self.dir), device_map="cpu", dtype=torch.bfloat16).eval()
             self.log(f"v3 翻译：Tri-1.8B 已加载（{self.dir}）")
