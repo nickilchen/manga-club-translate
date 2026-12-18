@@ -31,7 +31,7 @@ OCR_PORT = os.environ.get("OCR_PORT", "8000")
 OLLAMA_PORT = os.environ.get("OLLAMA_PORT", "11434")
 
 FAIL_THRESHOLD = 3        # 连续失败多少次才重启
-PUBLIC_EVERY = 6          # 每 N 轮做一次公网探测
+PUBLIC_EVERY = 3          # 每 N 轮做一次公网探测（20s × 3 = 60s）
 GRACE_SECONDS = 25        # 重启后给进程的恢复时间
 
 
@@ -51,7 +51,9 @@ def log(msg: str) -> None:
 
 def http_ok(url: str, timeout: float = 5.0) -> bool:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        # 显式带 User-Agent：Cloudflare 会把默认的 Python-urllib UA 当爬虫返回 403
+        req = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return 200 <= r.status < 300
     except Exception:
         return False
@@ -89,6 +91,14 @@ def restart_marker(marker: str, label: str) -> None:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
+    time.sleep(2)
+    for pid in pids:
+        if os.path.exists("/proc/%d" % pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+                log("[%s] pid %d 未响应 SIGTERM，已强制结束" % (label, pid))
+            except ProcessLookupError:
+                pass
 
 
 CHECKS = [
@@ -130,8 +140,8 @@ def run_once(state: dict, round_no: int, check_public: bool) -> None:
             state["public"] = 0
         else:
             state["public"] = state.get("public", 0) + 1
-            log("[public] 公网探测失败（连续 %d/%d）" % (state["public"], FAIL_THRESHOLD))
-            if state["public"] >= FAIL_THRESHOLD:
+            log("[public] 公网探测失败（连续 %d/2）" % state["public"])
+            if state["public"] >= 2:
                 restart_marker("cloudflared tunnel", "tunnel(公网)")
                 state["public"] = 0
                 state["tunnel_restart"] = time.time()
