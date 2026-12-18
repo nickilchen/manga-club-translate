@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
                 root.addView(v, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 web.setVisibility(View.GONE);
-                setImmersive(true);
+                applyImmersive(true);
             }
 
             @Override
@@ -140,7 +140,7 @@ public class MainActivity extends Activity {
                 root.removeView(customView);
                 customView = null;
                 web.setVisibility(View.VISIBLE);
-                setImmersive(false);
+                applyImmersive(false);
                 if (customCallback != null) {
                     customCallback.onCustomViewHidden();
                     customCallback = null;
@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void setImmersive(boolean on) {
+    private void applyImmersive(boolean on) {
         Window w = getWindow();
         if (on) {
             w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
