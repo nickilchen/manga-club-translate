@@ -42,7 +42,7 @@ docker exec -it manga-ollama-all ollama pull qwen2.5:7b
 
 | 服务 | 镜像 | 端口 | 作用 |
 |---|---|---|---|
-| `webapp` | `manga-club-webapp` | 8080 | 网页控制台 + 在线阅读器，对外唯一入口 |
+| `webapp` | `manga-club-webapp` | 7860 | 网页控制台 + 在线阅读器，对外唯一入口 |
 | `ocr` | `manga-club-ocr` | 8000 | OCR + 离线翻译，仅容器网络内可达（CPU 编排使用） |
 | `ollama` | `ollama/ollama` | 11434 | 本机大模型（GPU 编排，可选） |
 
@@ -69,7 +69,7 @@ docker compose up -d --build
 docker compose logs -f webapp
 ```
 
-打开 `http://localhost:8080`（设了 `MANGA_TOKEN` 则访问 `http://localhost:8080/?t=你的口令`）。
+打开 `http://localhost:7860`（设了 `MANGA_TOKEN` 则访问 `http://localhost:7860/?t=你的口令`）。
 
 首次启动 OCR 容器会自动下载约 2.8GB 模型到 `ocr-models` 卷，下载完自动拉起服务，无需手动重启。看进度：
 
@@ -159,7 +159,7 @@ GPU 镜像基于 `pytorch/pytorch:cuda12.1-cudnn9-runtime`，体积约 3GB，但
 ```bash
 docker build -t manga-club-webapp .
 docker run -d --name manga-web \
-  -p 8080:8080 \
+  -p 7860:7860 \
   -e MANGA_TOKEN=你的口令 \
   -e MANGA_OCR_URL=http://你的OCR地址:8000 \
   -e MANGA_OCR_ENGINE=local \
@@ -172,10 +172,10 @@ docker run -d --name manga-web \
 
 ## 配合公网访问
 
-容器起好后，用 Cloudflare Tunnel 把 8080 暴露出去（域名固定、无限流量）：
+容器起好后，用 Cloudflare Tunnel 把 7860 暴露出去（域名固定、无限流量）：
 
 ```bash
-cloudflared tunnel --url http://127.0.0.1:8080
+cloudflared tunnel --url http://127.0.0.1:7860
 ```
 
 或者按命名隧道方式绑自己的域名，见项目根目录的隧道脚本。
@@ -207,7 +207,7 @@ docker push nickill/manga-club-ocr:latest
 
 ```yaml
 ports:
-  - "127.0.0.1:8080:8080"
+  - "127.0.0.1:7860:7860"
 ```
 
 ## v3.2 流水线镜像（可选）

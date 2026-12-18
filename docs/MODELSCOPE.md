@@ -31,7 +31,7 @@
 
 ### 方式 A：Docker 创空间（推荐，功能最全）
 
-根目录 `Dockerfile` 会被魔塔自动识别，入口即 `webapp.py`、端口 8080。创建创空间时选 **Dockerfile 自建**，把仓库推上去即可。
+根目录 `Dockerfile` 会被魔塔自动识别，入口即 `webapp.py`、端口 7860。创建创空间时选 **Dockerfile 自建**，把仓库推上去即可。
 
 - 镜像是 all-in-one：Web 控制台 + reader + 8 引擎 + v3.2 流水线 + RapidOCR / NLLB / torch / onnxruntime 全都在内。
 - GPU 免费实例记得在创空间配置里开显卡；CPU 实例会自动降级 CPU。
@@ -42,7 +42,7 @@
 若用 Python 运行时，启动命令指向 `src/webapp.py` 即可：
 
 ```bash
-python src/webapp.py --host 0.0.0.0 --port 8080
+python src/webapp.py --host 0.0.0.0 --port 7860
 ```
 
 需保证 `requirements-all.txt`（或最小 web 依赖 fastapi/uvicorn/requests）已安装。`manga_persist.py` 与 `webapp.py` 同目录，会被一起找到。

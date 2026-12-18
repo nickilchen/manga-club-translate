@@ -160,10 +160,10 @@ def test_write_token_permissions_and_content(tmp_path):
 def test_merge_ingress_keeps_other_hosts():
     """把新域名合并进 ingress 时，原有 hostname（如 clu）必须保留。"""
     existing = [
-        {"hostname": "clu.nickchen.dpdns.org", "service": "http://webapp:8080"},
+        {"hostname": "clu.nickchen.dpdns.org", "service": "http://webapp:7860"},
         {"service": "http_status:404"},
     ]
-    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://webapp:8080")
+    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://webapp:7860")
     hosts = [r.get("hostname") for r in merged if r.get("hostname")]
     assert "clu.nickchen.dpdns.org" in hosts
     assert "clubllm.nickchen.dpdns.org" in hosts
@@ -175,13 +175,13 @@ def test_merge_ingress_keeps_other_hosts():
 def test_merge_ingress_replaces_same_host():
     """同一 hostname 重复配置时只保留一条，避免规则冲突。"""
     existing = [
-        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://old:8080"},
-        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://dup:8080"},
+        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://old:7860"},
+        {"hostname": "clubllm.nickchen.dpdns.org", "service": "http://dup:7860"},
     ]
-    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://new:8080")
+    merged = st.merge_ingress(existing, "clubllm.nickchen.dpdns.org", "http://new:7860")
     rules = [r for r in merged if r.get("hostname") == "clubllm.nickchen.dpdns.org"]
     assert len(rules) == 1
-    assert rules[0]["service"] == "http://new:8080"
+    assert rules[0]["service"] == "http://new:7860"
 
 
 def test_dry_run_makes_no_write(tmp_path, monkeypatch):

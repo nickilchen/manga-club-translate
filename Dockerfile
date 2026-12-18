@@ -18,7 +18,7 @@
 # 也可以显式指定：docker build -f Dockerfile -t manga-club-webapp:all .
 # 启动（CPU 机器直接起，GPU 机器加 --gpus all 并装好 nvidia-container-toolkit）：
 #   docker compose -f deploy/docker-compose.yml up -d --build
-# 或 ModelScope Studio：根目录的 Dockerfile 会被自动识别，入口 src/webapp.py，端口 8080
+# 或 ModelScope Studio：根目录的 Dockerfile 会被自动识别，入口 src/webapp.py，端口 7860
 # ============================================================================
 FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
 
@@ -78,10 +78,10 @@ ENV MANGA_OUT=/data/outputs \
 RUN mkdir -p /data/outputs /models /models/v3
 VOLUME ["/data/outputs", "/models", "/models/v3"]
 
-EXPOSE 8080
+EXPOSE 7860
 
 # 带口令探活：MANGA_TOKEN 非空时 /api/health 也会 401，必须把口令拼进 URL。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)' || exit 1
+    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:7860/api/health?t="+t,timeout=3)' || exit 1
 
-CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "7860"]

@@ -19,7 +19,7 @@ services:
     image: manga-club-webapp:gpu
     container_name: manga-webapp
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      - "${WEB_PORT:-7860}:7860"
     environment:
       MANGA_TOKEN: "${MANGA_TOKEN:-}"
       MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
@@ -47,7 +47,7 @@ services:
       test:
         - CMD-SHELL
         - >-
-          python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)'
+          python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:7860/api/health?t="+t,timeout=3)'
       interval: 30s
       timeout: 5s
       start_period: 30s

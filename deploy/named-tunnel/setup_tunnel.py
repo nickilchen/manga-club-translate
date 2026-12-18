@@ -11,7 +11,7 @@
 用法：
     export CF_API_TOKEN='<带 Cloudflare Tunnel:Edit + DNS:Edit 的 token>'
     python3 setup_tunnel.py --zone nickchen.dpdns.org --name clu \
-        --tunnel manga-club --service http://webapp:8080 --out ./cloudflared
+        --tunnel manga-club --service http://webapp:7860 --out ./cloudflared
 
 先审计再落地：
     python3 setup_tunnel.py ... --dry-run
@@ -346,7 +346,7 @@ def build_parser():
     p.add_argument("--account-id", default="", help="Cloudflare Account ID（或 export CF_ACCOUNT_ID）；含 Tunnel 权限但无 Account Settings:Read 的 token 必填")
     p.add_argument("--name", default=DEFAULT_NAME, help="要修改的记录名（默认 clu，可用 clubllm 等；脚本只动这一条）")
     p.add_argument("--tunnel", default="manga-club", help="命名隧道名字")
-    p.add_argument("--service", default="http://webapp:8080", help="隧道 ingress 指向的本地服务")
+    p.add_argument("--service", default="http://webapp:7860", help="隧道 ingress 指向的本地服务")
     p.add_argument("--out", default="cloudflared", help="凭证与配置输出目录")
     p.add_argument("--gray", action="store_true", help="目标记录用灰云（DNS only），默认橙云代理")
     p.add_argument("--dry-run", action="store_true", help="只审计计划，不做任何变更")

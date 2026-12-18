@@ -71,7 +71,7 @@ docker compose -f docker-compose.hub.yml up -d
 docker compose -f docker-compose.hub.yml -f ../named-tunnel/docker-compose.tunnel.yml up -d
 ```
 
-这会在服务器上跑三个容器：`manga-ocr`、`manga-webapp`、`manga-tunnel`。隧道容器通过 `config.yml` 连到 Cloudflare 边缘，再把请求回源到 `http://webapp:8080`。**不映射任何公网端口**。
+这会在服务器上跑三个容器：`manga-ocr`、`manga-webapp`、`manga-tunnel`。隧道容器通过 `config.yml` 连到 Cloudflare 边缘，再把请求回源到 `http://webapp:7860`。**不映射任何公网端口**。
 
 也可用 `bash deploy/named-tunnel/deploy.sh` 把第 2~4 步一次跑完。
 
@@ -95,7 +95,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now cloudflared
 ```
 
-此时 `config.yml` 里的 `service` 要指向 `http://127.0.0.1:8080`（本机 webapp 映射出来的端口），建隧道时加 `--service http://127.0.0.1:8080`。
+此时 `config.yml` 里的 `service` 要指向 `http://127.0.0.1:7860`（本机 webapp 映射出来的端口），建隧道时加 `--service http://127.0.0.1:7860`。
 
 ## 安全说明
 

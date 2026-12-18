@@ -15,7 +15,7 @@
 ```
 .
 ├── src/                      # 核心源码（模块间同目录 import，勿拆分）
-│   ├── webapp.py             # FastAPI Web 服务（8080）
+│   ├── webapp.py             # FastAPI Web 服务（7860）
 │   ├── webui.html            # 网页控制台
 │   ├── reader.html           # 在线阅读器（书架 + 阅读）
 │   ├── manga_pipeline.py     # 汉化流水线
@@ -66,7 +66,7 @@ docker compose -f deploy/docker-compose.all.yml up -d --build
 docker compose -f deploy/docker-compose.all.yml -f deploy/docker-compose.all.gpu.yml up -d --build
 ```
 
-访问 `http://localhost:8080`。详情见 [docs/DOCKER.md](docs/DOCKER.md)。
+访问 `http://localhost:7860`。详情见 [docs/DOCKER.md](docs/DOCKER.md)。
 
 要接本机大模型 Ollama（镜像已内置 ollama 客户端与本地 OCR，翻译走 ollama），再叠一层：
 
@@ -190,7 +190,7 @@ pip install -r deploy/requirements-v3.txt # v3 依赖（onnxruntime / segment-an
         └──────┬───────┘
                │ HTTP
         ┌──────▼───────┐        ┌──────────────────┐
-        │  webapp:8080 │───────▶│ 大模型 API / 本机  │
+        │  webapp:7860 │───────▶│ 大模型 API / 本机  │
         │ 控制台 + 阅读 │        │ DeepSeek·vLLM·Ollama│
         └──────┬───────┘        └──────────────────┘
                │
@@ -209,7 +209,7 @@ pip install -r deploy/requirements-v3.txt # v3 依赖（onnxruntime / segment-an
 
 ```bash
 # 后端
-cd src && python3 webapp.py --host 127.0.0.1 --port 8080
+cd src && python3 webapp.py --host 127.0.0.1 --port 7860
 cd src/ocr && python3 app.py           # 另一个终端（可选，webapp 内置 OCR）
 
 # 自检（不联网）

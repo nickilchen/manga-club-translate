@@ -22,7 +22,7 @@ ACCOUNT_ID="${CF_ACCOUNT_ID:-2f8854abed8b61df698e867ba7181247}"
 # 新建独立隧道（remote 配置源，API 管理 ingress）：与现有 clu 隧道完全隔离，
 # 不碰 clu 的 ingress / 正在运行的 cloudflared，clubllm 独占一条隧道。
 TUNNEL="${TUNNEL:-manga-club-llm}"
-SERVICE="${SERVICE:-http://webapp:8080}"
+SERVICE="${SERVICE:-http://webapp:7860}"
 OUT="$DIR/cloudflared"
 
 echo "[1/4] 校验 token + account id"

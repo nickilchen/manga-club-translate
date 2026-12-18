@@ -18,7 +18,7 @@ cd "$PROJ"
 ZONE="${ZONE:-nickchen.dpdns.org}"
 NAME="${NAME:-clu}"
 TUNNEL="${TUNNEL:-manga-club}"
-SERVICE="${SERVICE:-http://webapp:8080}"
+SERVICE="${SERVICE:-http://webapp:7860}"
 OUT="$DIR/cloudflared"
 
 echo "[1/4] 检查 token"
@@ -37,7 +37,7 @@ docker compose -f docker-compose.hub.yml -f "$DIR/docker-compose.tunnel.yml" up 
 
 echo "[4/4] 验证"
 sleep 5
-curl -fsS "http://127.0.0.1:8080/api/health?t=${MANGA_TOKEN:-}" >/dev/null 2>&1 \
+curl -fsS "http://127.0.0.1:7860/api/health?t=${MANGA_TOKEN:-}" >/dev/null 2>&1 \
   && echo "  本机 webapp: OK" || echo "  本机 webapp: 待检查（看 docker logs manga-webapp）"
 docker ps --format 'table {{.Names}}\t{{.Status}}' | grep -E 'manga-(webapp|ocr|tunnel)' || true
 

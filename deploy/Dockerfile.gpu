@@ -41,10 +41,10 @@ ENV MANGA_OUT=/data/outputs \
 RUN mkdir -p /data/outputs
 VOLUME ["/data/outputs"]
 
-EXPOSE 8080
+EXPOSE 7860
 
 # 探活顺便把 GPU 状态打进容器日志：docker logs 一眼能看出卡有没有被用上
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)' || exit 1
+    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:7860/api/health?t="+t,timeout=3)' || exit 1
 
-CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "7860"]

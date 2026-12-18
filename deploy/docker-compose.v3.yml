@@ -15,7 +15,7 @@ services:
     image: manga-club-webapp:v3
     container_name: manga-webapp-v3
     ports:
-      - "${WEB_PORT:-8080}:8080"
+      - "${WEB_PORT:-7860}:7860"
     environment:
       MANGA_TOKEN: "${MANGA_TOKEN:-}"
       MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"

@@ -8,7 +8,7 @@
 
 启动：
 
-    python webapp.py                       # http://127.0.0.1:8080
+    python webapp.py                       # http://127.0.0.1:7860
     python webapp.py --port 9000 --host 0.0.0.0
 
 环境变量：
@@ -1077,7 +1077,7 @@ def main() -> int:
 
     ap = argparse.ArgumentParser(description="manga-club-translate 网页控制台")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--port", type=int, default=7860)
     ap.add_argument("--reload", action="store_true")
     a = ap.parse_args()
     print(f"产物目录：{OUT_DIR}")
