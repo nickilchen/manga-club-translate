@@ -1,0 +1,20 @@
+name: manga-club-translate-all
+
+# GPU 叠加层：给 all-in-one 容器透传显卡。
+# 前置：宿主机装 NVIDIA 驱动 + nvidia-container-toolkit，nvidia-smi 能出卡。
+# 用法：
+#   docker compose -f deploy/docker-compose.all.yml \
+#                  -f deploy/docker-compose.all.gpu.yml up -d --build
+#
+# 透传后代码里的 manga_gpu 会探测到 nvidia-smi，自动把 backend 设为 cuda，
+# onnxruntime 走 CUDAExecutionProvider、torch 走 cuda:0。无需改 MANGA_DEVICE
+# （保持 auto 即可）；要强制锁 GPU 才设 MANGA_DEVICE=cuda。
+services:
+  webapp:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

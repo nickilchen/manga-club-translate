@@ -55,12 +55,19 @@
 
 ### 1. Docker Web（服务端，功能最全）
 
+**All-in-one 单容器版（推荐）**——一个镜像含 Web 控制台 + 看书页 + 全部 8 种引擎 + v3.2 流水线，GPU/CPU 自动选择：
+
 ```bash
 cp deploy/.env.example .env
-docker compose -f deploy/docker-compose.yml up -d --build
+# CPU 机器
+docker compose -f deploy/docker-compose.all.yml up -d --build
+# GPU 机器（装好 nvidia-container-toolkit 后）
+docker compose -f deploy/docker-compose.all.yml -f deploy/docker-compose.all.gpu.yml up -d --build
 ```
 
 访问 `http://localhost:8080`。详情见 [docs/DOCKER.md](docs/DOCKER.md)。
+
+传统双容器版（轻量 webapp + 独立 ocr 服务）：`docker compose -f deploy/docker-compose.yml up -d --build`。
 
 有 NVIDIA 显卡时用 GPU 版（OCR/翻译提速 5~10 倍）：
 

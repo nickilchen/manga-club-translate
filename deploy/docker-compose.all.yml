@@ -1,0 +1,56 @@
+name: manga-club-translate-all
+
+# ============================================================================
+# all-in-one 单容器编排：Web 控制台 + 在线阅读器 + 全部 8 引擎 + v3.2 流水线
+#
+# 一个容器搞定，不依赖独立的 ocr 服务。GPU / CPU 自动选择：
+#   - CPU 机器：直接起，自动走 CPUExecutionProvider
+#       docker compose -f deploy/docker-compose.all.yml up -d --build
+#   - GPU 机器：装好 nvidia-container-toolkit 后，放开下面 deploy.resources 的
+#     注释（或追加 docker-compose.all.gpu.yml），代码会自动用 CUDA
+#       docker compose -f deploy/docker-compose.all.yml -f deploy/docker-compose.all.gpu.yml up -d --build
+#
+# 模型不进镜像，首次使用自动下载到绑定挂载的 models/ 目录，升级镜像不丢：
+#   bash deploy/download_v3_models.sh core   # v3 必需三个（约 73MB），可选增强另下
+# ============================================================================
+
+services:
+  webapp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: manga-club-webapp:all
+    container_name: manga-webapp-all
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      MANGA_TOKEN: "${MANGA_TOKEN:-}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_OUT: "/data/outputs"
+      # localmt = 单容器自带 OCR + 离线翻译；切 v3 / llm / ocr 等改这里即可
+      MANGA_OCR_ENGINE: "${MANGA_OCR_ENGINE:-localmt}"
+      # auto = 有卡用 GPU、没卡自动降级 CPU；排障可设 cpu / cuda
+      MANGA_DEVICE: "${MANGA_DEVICE:-auto}"
+      MANGA_NLLB_GPU_MEM_MB: "${NLLB_GPU_MEM_MB:-2048}"
+      # 大模型（engine=llm / v3 的 v3_translate=llm 时生效），留空则用离线链
+      MANGA_LLM_PROVIDER: "${MANGA_LLM_PROVIDER:-}"
+      MANGA_LLM_BASE: "${MANGA_LLM_BASE:-}"
+      MANGA_LLM_KEY: "${MANGA_LLM_KEY:-}"
+      MANGA_LLM_MODEL: "${MANGA_LLM_MODEL:-}"
+      MANGA_LLM_GLOSSARY: "${MANGA_LLM_GLOSSARY:-}"
+    volumes:
+      - ../outputs:/data/outputs
+      # OCR + NLLB 离线翻译模型（首次自动下载，跨版本持久）
+      - ../models:/models
+      # v3.2 整页流水线模型
+      - ../src/models/v3:/models/v3
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)'
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3

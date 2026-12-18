@@ -1,7 +1,24 @@
 # syntax=docker/dockerfile:1
-# webapp 镜像：轻量控制台（8080），OCR 走独立服务
-# 从仓库根目录构建：docker build -f deploy/Dockerfile .
-FROM python:3.11-slim
+# ============================================================================
+# all-in-one 全功能镜像：Web 控制台 + 在线阅读器 + 全部 8 种引擎 + v3.2 整页流水线
+#
+#   一个镜像同时覆盖原来的 deploy/Dockerfile（轻量 CPU）、Dockerfile.gpu、
+#   Dockerfile.v3 三个镜像的能力，且 GPU / CPU 机器都能直接跑：
+#
+#   GPU/CPU 自动选择的实现：
+#     1. 基础镜像自带 CUDA 12.1 + cuDNN 9 + torch（GPU 机器直接用）；
+#     2. 只装 onnxruntime-gpu —— 它同时提供 CUDAExecutionProvider 和
+#        CPUExecutionProvider，在没显卡的机器上自动走 CPU；
+#     3. 代码 manga_gpu.py 先用 nvidia-smi 探测物理显卡，没卡就把 backend
+#        定为 cpu，连 CUDA EP 都不会尝试，所以纯 CPU 机器不会报错；
+#     4. 需要强制 CPU 排障时设 MANGA_DEVICE=cpu 即可。
+#
+# 从仓库根目录构建：
+#   docker build -f deploy/Dockerfile -t manga-club-webapp:all .
+# 启动（CPU 机器直接起，GPU 机器加 --gpus all 并装好 nvidia-container-toolkit）：
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# ============================================================================
+FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -10,38 +27,59 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# 嵌字回图需要 Pillow（见 requirements-webapp.txt）+ 中文字体。
-# 字体必须和 OCR 镜像一致，否则 local_render=self 时 find_cjk_font() 找不到字库。
+# 中文字体（嵌字回图 find_cjk_font 必需）+ opencv-headless 运行库 + OpenMP。
 RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-noto-cjk \
+        libgl1 \
+        libglib2.0-0 \
+        libgomp1 \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY deploy/requirements-webapp.txt ./
-RUN pip install --no-cache-dir -r requirements-webapp.txt
+# ---- Python 依赖 ----
+# 先装主清单（含 onnxruntime-gpu、transformers 全家桶、web、tokenizers）。
+# torch / CUDA / cuDNN 由基础镜像提供，与 onnxruntime-gpu>=1.17 要求的
+# CUDA 12 + cuDNN 9 正好对齐，不在这里重复安装。
+COPY deploy/requirements-all.txt ./
+RUN pip install --no-cache-dir -r requirements-all.txt
 
-# 源码统一在 src/，保持同目录平铺（模块间靠同目录 import）。
-# 用 glob 拷全部 .py，不再逐个列名 —— 之前手列漏了 manga18_ocr.py /
-# manga_ocr_bridge.py / version.py，导致 localmt 报「缺 manga18_ocr」，
-# local 模式也跑不起来。全部 .py 合计不到 1MB，全拷无体积代价，且能从根上
-# 杜绝「引擎切换时漏拷模块」。HTML 模板单独跟进来。
+# rapidocr-onnxruntime 1.4.4 会拉 CPU 版 onnxruntime 和 GUI 版 opencv-python：
+# 前者会覆盖 onnxruntime-gpu 破坏 GPU 自动选择，后者带来一堆 GUI 系统库。
+# 用 --no-deps 装本体，手动补齐它真正需要的包（onnxruntime 由 gpu 版提供，
+# opencv 用已装的 headless 版），这样 GPU/CPU 通吃不会退化。
+RUN pip install --no-cache-dir --no-deps rapidocr-onnxruntime==1.4.4 \
+ && pip install --no-cache-dir \
+        "pyclipper>=1.2.0" \
+        "Shapely!=2.0.4,>=1.7.1" \
+        "six>=1.15.0" \
+        "PyYAML" \
+        "tqdm"
+
+# ---- 源码全部平铺（模块之间靠同目录 import）----
+# 用 glob 拷全部 .py：包含 manga_v3.py / manga_reader.py / manga_llm.py /
+# manga18_ocr.py / manga_pipeline.py / version.py 等全部引擎与流水线，
+# 杜绝手列清单漏拷某个引擎模块。HTML 模板单独跟进来。
 COPY src/*.py ./
 COPY src/webui.html src/reader.html ./
 
-# CPU 镜像不自带 OCR 推理依赖（rapidocr/onnxruntime 会再涨 ~250MB），
-# 识别交给 ocr 服务：docker-compose 里设 MANGA_OCR_ENGINE=local。
-# 想要「单容器全离线」用 deploy/Dockerfile.gpu（或本机跑源码）。
+# ---- 运行配置 ----
+# MANGA_OCR_ENGINE=localmt：单容器自带 OCR + 离线翻译，不依赖外部 ocr 服务；
+# 需要走外部服务时设 engine=local / llm / v3 等，8 种引擎代码都在镜像里。
 ENV MANGA_OUT=/data/outputs \
-    MANGA_OCR_URL=http://ocr:8000 \
-    MANGA_OCR_ENGINE=local \
+    MANGA_OCR_MODELS=/models \
+    MANGA_TRANSLATE_MODELS=/models/nllb \
+    MANGA_V3_MODEL_DIR=/models/v3 \
+    MANGA_OCR_ENGINE=localmt \
+    MANGA_DEVICE=auto \
     MANGA_BASE=https://manga18fx.com
 
-RUN mkdir -p /data/outputs
-VOLUME ["/data/outputs"]
+RUN mkdir -p /data/outputs /models /models/v3
+VOLUME ["/data/outputs", "/models", "/models/v3"]
 
 EXPOSE 8080
 
-# 带口令探活：MANGA_TOKEN 非空时 /api/health 也会 401，必须把口令拼进 URL
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+# 带口令探活：MANGA_TOKEN 非空时 /api/health 也会 401，必须把口令拼进 URL。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)' || exit 1
 
 CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "8080"]

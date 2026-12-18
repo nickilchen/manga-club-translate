@@ -1,6 +1,23 @@
 # Docker 部署
 
-两套编排：CPU 版（`docker-compose.yml`）和 GPU 版（`docker-compose.gpu.yml`）。
+三套编排：**all-in-one 全功能版**（`docker-compose.all.yml`，推荐）、CPU 版（`docker-compose.yml`）和 GPU 版（`docker-compose.gpu.yml`）。
+
+## All-in-one 单容器全功能版（新）
+
+`deploy/Dockerfile` 已升级为**一个镜像包含全部功能**：Web 控制台 + 在线阅读器 + 全部 8 种引擎（localmt / llm / vision / ocr / local / umi / paddle / ppocr）+ v3.2 整页流水线 + 离线翻译。不依赖独立的 ocr 服务，且 **GPU / CPU 机器自动选择**。
+
+```bash
+# CPU 机器：直接起，自动走 CPUExecutionProvider
+docker compose -f deploy/docker-compose.all.yml up -d --build
+
+# GPU 机器：装好 nvidia-container-toolkit 后叠加 GPU 层，自动用 CUDA + torch
+docker compose -f deploy/docker-compose.all.yml \
+               -f deploy/docker-compose.all.gpu.yml up -d --build
+```
+
+**自动选择的原理**：基础镜像自带 CUDA 12.1 + cuDNN 9 + torch，只装 `onnxruntime-gpu`（同时提供 CPU / CUDA 两种 provider）；代码 `manga_gpu.py` 先探测 `nvidia-smi`，有卡才把 CUDA 放第一位，没卡自动降级 CPU，无需改任何配置。排障时可用 `MANGA_DEVICE=cpu` 强制关 GPU。
+
+镜像约 8~10GB（含 torch + CUDA），模型不打进镜像：OCR / NLLB 挂载到 `../models`，v3 模型挂载到 `../src/models/v3`，首次使用自动下载、升级镜像不丢。依赖清单见 `deploy/requirements-all.txt`。
 
 | 服务 | 镜像 | 端口 | 作用 |
 |---|---|---|---|
