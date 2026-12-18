@@ -78,6 +78,8 @@ python manga_v3.py download core
 
 OCR 的 korean/japan、NLLB 会在首次用到时自动下载。魔塔 `/mnt/workspace` 数据盘约 100G，足够放全量模型。
 
+下载源可在「模型下载」弹窗里选 **HF / 魔塔国际 / 魔塔国内 / 智能**，也可用环境变量 `MANGA_MODEL_SOURCE` 指定，详见 [docs/MODEL_SOURCES.md](MODEL_SOURCES.md)。默认「智能」：OCR/NLLB 走魔塔国内、v3 走 HF。
+
 ## 六、本地自测
 
 无需魔塔环境也能验证重定向逻辑（用临时目录模拟持久化盘）：

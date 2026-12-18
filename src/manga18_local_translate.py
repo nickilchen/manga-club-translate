@@ -105,21 +105,17 @@ def _source_tag(src: str, sample: str = "") -> str:
 
 
 def _url_candidates(rel: str) -> List[str]:
-    """国内多源：ModelScope 双域名 + 可选自定义镜像。"""
-    urls = [
-        f"https://www.modelscope.cn/models/{REPO}/resolve/{REV}/{rel}",
-        f"https://modelscope.cn/models/{REPO}/resolve/{REV}/{rel}",
-    ]
-    custom = os.environ.get("MANGA_TRANSLATE_MIRROR", "").strip().rstrip("/")
-    if custom:
-        urls.append(f"{custom}/{REPO}/resolve/{REV}/{rel}")
-    seen: set = set()
-    out: List[str] = []
-    for u in urls:
-        if u not in seen:
-            seen.add(u)
-            out.append(u)
-    return out
+    """多源候选（HF / 魔塔国际 / 魔塔国内，用户可选首选源）。
+
+    NLLB 原生在魔塔国内（已镜像的 Xenova/nllb-200-distilled-600M）。
+    首选源由 MANGA_MODEL_SOURCE 决定；MANGA_TRANSLATE_MIRROR 作补充镜像。
+    """
+    import model_sources as ms
+    return ms.candidates(
+        REPO, REV, rel,
+        native=ms.MS_CN,
+        custom_mirror=os.environ.get("MANGA_TRANSLATE_MIRROR", ""),
+    )
 
 
 def _download_one(rel: str, log, on_bytes=None) -> Path:

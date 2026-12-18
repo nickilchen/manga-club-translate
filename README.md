@@ -26,6 +26,7 @@
 │   ├── manga_gpu.py          # GPU 探测（CUDA / MPS / onnxruntime EP）
 │   ├── manga_reader.py       # 书架、章节、进度、图片代理
 │   ├── manga_persist.py      # 魔塔创空间持久化引导（重定向到 /mnt/workspace）
+│   ├── model_sources.py      # 模型下载源选择（HF / 魔塔国际 / 魔塔国内）
 │   ├── *.py                  # GUI / 备用 OCR 引擎 / nhentai 支持
 │   └── ocr/                  # OCR 服务（8000，独立部署）
 │       ├── app.py            # OCR HTTP 接口
@@ -241,6 +242,7 @@ cd tests && PYTHONPATH=../src python3 -m pytest
 | [docs/BUILD_APK.md](docs/BUILD_APK.md) | 打包与签名 |
 | [docs/DOCKER.md](docs/DOCKER.md) | Docker 部署 |
 | [docs/MODELSCOPE.md](docs/MODELSCOPE.md) | 魔塔创空间部署 + 持久化（`/mnt/workspace`）|
+| [docs/MODEL_SOURCES.md](docs/MODEL_SOURCES.md) | 模型下载源选择（HF / 魔塔国际 / 魔塔国内）|
 | [docs/DEPLOY.md](docs/DEPLOY.md) | 服务器部署与隧道 |
 | [deploy/named-tunnel/README.md](deploy/named-tunnel/README.md) | 路径 B：命名隧道（域名永久固定、零入站端口） |
 | [docs/PIPELINE_README.md](docs/PIPELINE_README.md) | 流水线细节 |

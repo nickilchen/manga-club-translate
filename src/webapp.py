@@ -896,6 +896,24 @@ def index():
 # --------------------------------------------------------------------------
 # 模型管理：列清单 / 选择性下载 / 查进度
 # --------------------------------------------------------------------------
+# 下载源配置：HF / 魔塔国际 / 魔塔国内 / 智能。运行时可切换，下载 worker 读取。
+@app.get("/api/models/source")
+def api_models_source():
+    import model_sources as ms
+    return ms.source_info()
+
+
+@app.post("/api/models/source")
+async def api_models_source_set(payload: dict):
+    import model_sources as ms
+    value = str(payload.get("source") or "").strip()
+    pref = ms.normalize_source(value)
+    if value and pref == ms.AUTO and value.lower() not in ("auto", "智能", "自动", "default"):
+        raise HTTPException(400, f"未知下载源：{value}")
+    os.environ["MANGA_MODEL_SOURCE"] = pref
+    return ms.source_info()
+
+
 # 模型清单（id -> 中文名、说明、预估大小、归属模块）。前端据此渲染勾选项。
 MODEL_CATALOG: List[Dict[str, Any]] = [
     {"id": "nllb", "name": "离线翻译模型（NLLB-200）",

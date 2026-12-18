@@ -299,30 +299,23 @@ class OcrOptions:
 
 
 def _model_url_candidates(url: str) -> List[str]:
-    """把主链接换成多源候选，全部是国内可直连的镜像。
+    """把主链接换成多源候选（HF / 魔塔国际 / 魔塔国内，用户可选首选源）。
 
-    主源 www.modelscope.cn（国内最快最稳），备源裸域名 modelscope.cn，
-    再叠加可选的 MANGA_OCR_MIRROR（用户自定义镜像前缀）。各源字节一致、sha256
-    相同，哪个通用哪个；下坏的会被校验挡掉并自动换下一个源。
+    识别模型原生在魔塔国内（RapidAI/RapidOCR）。各源字节一致、sha256 相同，
+    哪个通用哪个；404/校验不符会被挡掉并自动换下一个源。首选源由
+    MANGA_MODEL_SOURCE 决定（见 model_sources），MANGA_OCR_MIRROR 作补充镜像。
     """
-    candidates = [url]
-    # www.modelscope.cn -> modelscope.cn（同一服务的两个域名，互为备份）
-    if "://www.modelscope.cn/" in url:
-        candidates.append(url.replace("://www.modelscope.cn/", "://modelscope.cn/", 1))
-    # 用户自定义镜像：MANGA_OCR_MIRROR 可指向任意可直连的 HuggingFace 镜像，
-    # 形如 https://hf-mirror.com/RapidAI/RapidOCR/resolve/<rev>/<path>
-    custom = os.environ.get("MANGA_OCR_MIRROR", "").strip().rstrip("/")
-    m = re.match(r"https?://[^/]+/models/(.+?)/resolve/(.+)$", url)
-    if custom and m:
-        candidates.append("%s/%s/resolve/%s" % (custom, m.group(1), m.group(2)))
-    # 去重保序
-    seen: set = set()
-    out: List[str] = []
-    for u in candidates:
-        if u not in seen:
-            seen.add(u)
-            out.append(u)
-    return out
+    import model_sources as ms
+    # 从主链接拆出规范坐标：.../models/<repo>/resolve/<rev>/<path>
+    m = re.match(r"https?://[^/]+/models/(.+?)/resolve/([^/]+)/(.+)$", url)
+    if not m:
+        return [url]  # 非标准链接：原样返回
+    repo, rev, path = m.group(1), m.group(2), m.group(3)
+    return ms.candidates(
+        repo, rev, path,
+        native=ms.MS_CN,
+        custom_mirror=os.environ.get("MANGA_OCR_MIRROR", ""),
+    )
 
 
 def ensure_rec_model(lang: str, on_bytes=None) -> Path:

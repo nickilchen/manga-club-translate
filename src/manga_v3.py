@@ -179,16 +179,26 @@ def resolve_model_dir(explicit: str = "") -> Path:
 # 模型下载（与 manga18_ocr 同款：多源回退 + .part 断点续传）
 # --------------------------------------------------------------------------
 def _url_candidates(url: str) -> List[str]:
-    """HuggingFace 链接追加 hf-mirror / 自定义镜像候选（字节一致）。"""
-    out = [url]
-    m = re.match(r"https?://huggingface\.co/(.+)$", url)
+    """HuggingFace 链接 → 三源候选（HF / 魔塔国际 / 魔塔国内，用户可选首选源）。
+
+    v3 模型原生在 HuggingFace（auto 模式下 HF 排最前）。SAM 的非 HF 直链
+    （dl.fbaipublicfiles.com）原样保留——魔塔/镜像上未必有同款文件，不乱改。
+    首选源由 MANGA_MODEL_SOURCE 决定；MANGA_V3_MIRROR 作补充镜像。
+    """
+    import model_sources as ms
+    m = re.match(r"https?://huggingface\.co/(.+?)/resolve/([^/]+)/(.+)$", url)
     if m:
-        tail = m.group(1)
-        mirror = (os.environ.get("MANGA_V3_MIRROR") or "").strip().rstrip("/")
-        if not mirror:
-            ep = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/")
-            mirror = ep if ep and "huggingface.co" not in ep else "https://hf-mirror.com"
-        out.append(f"{mirror}/{tail}")
+        repo, rev, path = m.group(1), m.group(2), m.group(3)
+        return ms.candidates(
+            repo, rev, path,
+            native=ms.HF,
+            custom_mirror=os.environ.get("MANGA_V3_MIRROR", ""),
+        )
+    # 非 HF 链接（如 SAM 直链）：原样返回，仅保留自定义镜像作补充
+    out = [url]
+    custom = (os.environ.get("MANGA_V3_MIRROR") or "").strip().rstrip("/")
+    if custom and url.startswith("https://huggingface.co/"):
+        out.append(f"{custom}/{url[len('https://huggingface.co/'):]}")
     seen, uniq = set(), []
     for u in out:
         if u not in seen:

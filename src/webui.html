@@ -179,6 +179,12 @@
   .mintro{padding:11px 16px;font-size:12.5px;line-height:1.7;color:var(--ink2);
     background:#f8fafc;border-bottom:1px solid var(--line2)}
   .mintro b{color:var(--ink)}
+  .msource{display:flex;align-items:center;gap:8px;padding:10px 16px;
+    font-size:12.5px;color:var(--ink2);border-bottom:1px solid var(--line2);background:#fff;flex-wrap:wrap}
+  .msource label{font-weight:600;color:var(--ink)}
+  .msource select{font:inherit;font-size:12.5px;padding:4px 8px;border:1px solid var(--line2);
+    border-radius:6px;background:#fff;color:var(--ink);cursor:pointer}
+  .msrcTip{color:var(--ink3);font-size:11.5px}
   .mlist{overflow:auto;flex:1;min-height:80px}
   .mrow{display:flex;gap:11px;padding:12px 16px;border-bottom:1px solid var(--line2);cursor:pointer}
   .mrow:last-child{border-bottom:0}
@@ -514,8 +520,18 @@
     </div>
     <div class="mintro">
       模型只需下载<b>一次</b>，之后完全离线可用，升级/重装 exe 不会丢。
-      全部走 <b>ModelScope 国内源</b>，支持<b>断点续传</b>（中途断网/关程序，下次从断点继续）。
+      支持<b>断点续传</b>（中途断网/关程序，下次从断点继续）。
       <span id="mDirHint"></span>
+    </div>
+    <div class="msource">
+      <label for="mSource">下载源：</label>
+      <select id="mSource" onchange="setModelSource(this.value)">
+        <option value="auto">智能（推荐，各模型用原生源）</option>
+        <option value="hf">HuggingFace</option>
+        <option value="modelscope_intl">魔塔国际</option>
+        <option value="modelscope_cn">魔塔国内</option>
+      </select>
+      <span class="msrcTip">首选源失败会自动回退其它源</span>
     </div>
     <div class="mlist" id="mList"><div class="empty">加载中…</div></div>
     <div class="mbar">
@@ -706,9 +722,14 @@ async function openModels() {
   $('modelModal').classList.add('on');
   $('mList').innerHTML = '<div class="empty"><span class="spin"></span> 读取模型清单…</div>';
   try {
-    const d = await apiJson(await fetch('/api/models'));
+    // 同时读取模型清单与当前下载源
+    const [d, sd] = await Promise.all([
+      apiJson(await fetch('/api/models')),
+      apiJson(await fetch('/api/models/source')),
+    ]);
     mstate.items = d.items || [];
     $('mDirHint').textContent = d.model_dir ? ' 存放位置：' + d.model_dir : '';
+    if (sd && sd.current) $('mSource').value = sd.current;
     renderModels();
     if (d.download && d.download.running) {
       mstate.downloading = true;
@@ -724,6 +745,18 @@ async function openModels() {
 function closeModels() {
   $('modelModal').classList.remove('on');
   if (mstate.timer) { clearInterval(mstate.timer); mstate.timer = null; }
+}
+async function setModelSource(src) {
+  try {
+    const d = await apiJson(await fetch('/api/models/source', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({source: src}),
+    }));
+    $('mSource').value = d.current;
+    toast('下载源已切换为「' + d.current_label + '」', 2200);
+  } catch (e) {
+    toast('切换下载源失败：' + e.message, 3000);
+  }
 }
 function fmtMB(n) {
   if (!n) return '';

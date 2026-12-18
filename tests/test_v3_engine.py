@@ -292,10 +292,16 @@ def test_erase_skips_items_without_translation(tmp_path):
 def test_url_candidates_adds_mirror(monkeypatch):
     monkeypatch.delenv("MANGA_V3_MIRROR", raising=False)
     monkeypatch.delenv("HF_ENDPOINT", raising=False)
+    monkeypatch.delenv("MANGA_MODEL_SOURCE", raising=False)
     cands = v3._url_candidates(
         "https://huggingface.co/ogkalu/ppocr-v6-onnx/resolve/main/manga_det_v0.2.onnx")
-    assert len(cands) == 2 and "hf-mirror.com" in cands[1]
-    # 非 HF 地址（SAM 官方）不加镜像
+    # v3 原生 HF：HF 排第一、hf-mirror 第二，且三源都作为回退保留
+    assert "huggingface.co" in cands[0]
+    assert "hf-mirror.com" in cands[1]
+    joined = " ".join(cands)
+    assert "modelscope.cn" in joined and "modelscope.ai" in joined
+    assert len(cands) == len(set(cands))  # 去重
+    # 非 HF 地址（SAM 官方）原样返回，不加镜像
     assert v3._url_candidates("https://dl.fbaipublicfiles.com/x.pth") == [
         "https://dl.fbaipublicfiles.com/x.pth"]
 
