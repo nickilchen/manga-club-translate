@@ -47,6 +47,7 @@ a = Analysis(
         (src + '/manga18_ppocr.py', '.'),
         (src + '/manga_ocr_bridge.py', '.'),
         (src + '/manga_pipeline.py', '.'),
+        (src + '/manga_v3.py', '.'),
         (src + '/manga_gpu.py', '.'),
         (src + '/manga_llm.py', '.'),
         (src + '/manga_reader.py', '.'),

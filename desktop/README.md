@@ -32,6 +32,11 @@
 | `localmt`（默认） | 本地 RapidOCR | 本地 NLLB | **否，完整离线** |
 | `ocr` | 本地 RapidOCR | 在线免费接口 | 是（翻译） |
 | `local` | 外部 manga-ocr 服务 | 外部服务 | 否（需自行部署服务） |
+| `v3` | 韩漫流水线：RT-DETR 检测 + DBNet 行分割 + Qota/FT OCR | 本机翻译链（可选 Tri-1.8B） | 否（模型自动下载到 exe 同目录 `models/v3`） |
+
+> `v3` 是 v3.2 整页流水线，专为韩漫条漫优化。核心模型约 73MB，首次使用时自动下载；
+> SAM / LaMa / Manga-ft / Tri 等增强模型可选，缺失时自动降级，不影响启动。
+> 模型固定放在 exe 同目录 `models/v3/`，升级 exe 不会丢。
 
 - `port`：本地服务端口，`0` 表示自动分配空闲端口（推荐）
 - 只有选 `ocr` 引擎才需要 `manga18_config.json`（在线翻译 API）；`localmt` 完全不需要

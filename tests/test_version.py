@@ -85,3 +85,12 @@ def test_webui_shows_version_badge():
     html = (SRC / "webui.html").read_text(encoding="utf-8")
     assert 'id="appVer"' in html
     assert "sys.version" in html
+
+
+def test_exe_spec_bundles_v3_pipeline():
+    """桌面 exe 必须内置 manga_v3.py，否则 engine=v3 在 exe 里会导入失败。"""
+    spec_text = (DESKTOP / "manga-club.spec").read_text(encoding="utf-8")
+    assert "src + '/manga_v3.py'" in spec_text
+
+    main_text = (DESKTOP / "main.py").read_text(encoding="utf-8")
+    assert "MANGA_V3_MODEL_DIR" in main_text

@@ -76,6 +76,8 @@ def run_server(port: int) -> None:
     # 模型下载到 exe 同目录的 models/（可写、跨版本持久）；国内镜像多源回退。
     os.environ["MANGA_OCR_MODELS"] = str(root / "models")
     os.environ["MANGA_TRANSLATE_MODELS"] = str(root / "models" / "nllb")
+    # v3.2 整页流水线模型也放在 exe 同目录 models/v3，跨版本持久、不随 exe 解包目录消失
+    os.environ["MANGA_V3_MODEL_DIR"] = str(root / "models" / "v3")
     ocr = str(cfg.get("ocr_url", "")).strip()
     if ocr:
         # 用户显式配了外部 manga-ocr 服务并指定 engine=local 时才走它
