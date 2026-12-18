@@ -19,6 +19,27 @@ docker compose -f deploy/docker-compose.all.yml \
 
 镜像约 8~10GB（含 torch + CUDA），模型不打进镜像：OCR / NLLB 挂载到 `../models`，v3 模型挂载到 `../src/models/v3`，首次使用自动下载、升级镜像不丢。依赖清单见 `deploy/requirements-all.txt`。
 
+**接本机大模型 Ollama**：镜像里已内置调用 ollama 的客户端代码和本地 OCR，只需再叠一层官方 ollama 容器，把翻译切到本机大模型（OCR + 嵌字仍在单容器内完成）：
+
+```bash
+# CPU 机器：all-in-one + ollama
+docker compose -f deploy/docker-compose.all.yml \
+               -f deploy/docker-compose.all.ollama.yml up -d --build
+
+# GPU 机器：再叠加 GPU 层，ollama 与 webapp 都能用显卡
+docker compose -f deploy/docker-compose.all.yml \
+               -f deploy/docker-compose.all.ollama.yml \
+               -f deploy/docker-compose.all.gpu.yml up -d --build
+```
+
+叠加层复用宿主机 `~/.ollama/models`（可用 `OLLAMA_MODELS_HOST` 改路径），模型不用重下；ollama 只在 docker 内网可达，不占宿主机 11434 端口（避免与宿主机已有的 `ollama serve` 冲突），webapp 通过 `http://ollama:11434/v1` 访问。首次若模型目录为空：
+
+```bash
+docker exec -it manga-ollama-all ollama pull qwen2.5:7b
+```
+
+前端引擎选「大模型翻译」，服务商即 ollama、地址 `http://ollama:11434/v1`、模型 `qwen2.5:7b`。健康检查的 `llm` 项会显示 `qwen2.5:7b @ http://ollama:11434/v1（本机）`。
+
 | 服务 | 镜像 | 端口 | 作用 |
 |---|---|---|---|
 | `webapp` | `manga-club-webapp` | 8080 | 网页控制台 + 在线阅读器，对外唯一入口 |

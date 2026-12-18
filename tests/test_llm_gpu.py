@@ -257,3 +257,23 @@ def test_gpu_forced_cpu(monkeypatch):
         assert manga_gpu.torch_device() == "cpu"
     finally:
         manga_gpu.reset_cache()
+
+
+def test_env_base_overrides_preset(monkeypatch):
+    """环境变量 MANGA_LLM_BASE 必须能覆盖 provider 预设地址（Docker ollama 场景）。"""
+    monkeypatch.setenv("MANGA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("MANGA_LLM_BASE", "http://ollama:11434/v1")
+    cfg = manga_llm.load_config({}, provider="ollama")
+    assert cfg.base == "http://ollama:11434/v1"
+    assert cfg.model == "qwen2.5:7b"
+
+
+def test_system_presets_only_override_active(monkeypatch):
+    """/api/system 的 presets 只把当前生效 provider 换成 env 地址，其余保持预设。"""
+    import webapp
+    monkeypatch.setenv("MANGA_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("MANGA_LLM_BASE", "http://ollama:11434/v1")
+    presets = {p["key"]: p for p in webapp.api_system()["presets"]}
+    assert presets["ollama"]["base"] == "http://ollama:11434/v1"
+    # deepseek 不该被全局 env 带偏
+    assert presets["deepseek"]["base"] == "https://api.deepseek.com/v1"

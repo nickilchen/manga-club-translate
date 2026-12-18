@@ -783,10 +783,23 @@ def api_system():
     """设备与引擎清单：GPU、大模型预设、阅读缓存。设置页和排障都看这个。"""
     try:
         import manga_llm
-        presets = [{"key": p.key, "label": p.label, "base": p.base,
-                    "model": p.model, "vision": p.vision, "local": p.local,
-                    "note": p.note, "keys_url": p.keys_url}
-                   for p in manga_llm.PROVIDERS.values()]
+        # presets 展示的地址/模型要反映环境变量覆盖后的实际值（Docker 里把
+        # ollama 设成 http://ollama:11434/v1），否则前端选中本机 provider 时
+        # 会把 preset 的 127.0.0.1 回填进表单，提交后又变回连自己。
+        # 只覆盖当前生效的 provider，其余保持各自 preset，避免全局 env 把
+        # deepseek 等也改成 ollama 地址。
+        active = (os.environ.get("MANGA_LLM_PROVIDER") or "").strip().lower()
+        presets = []
+        for p in manga_llm.PROVIDERS.values():
+            base, model = p.base, p.model
+            if p.key == active:
+                resolved = manga_llm.load_config({}, provider=p.key)
+                base = resolved.base or p.base
+                model = resolved.model or p.model
+            presets.append({"key": p.key, "label": p.label,
+                            "base": base, "model": model,
+                            "vision": p.vision, "local": p.local,
+                            "note": p.note, "keys_url": p.keys_url})
     except Exception:  # noqa: BLE001
         presets = []
     return {

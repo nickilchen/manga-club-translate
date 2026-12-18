@@ -197,10 +197,15 @@ def load_config(cfg: Optional[dict] = None, provider: str = "",
     pname = (provider or cfg.get("provider") or _env("MANGA_LLM_PROVIDER") or "").strip().lower()
     preset = PROVIDERS.get(pname)
 
-    base = (cfg.get("base") or cfg.get("api_base") or (preset.base if preset else "")
-            or _env("MANGA_LLM_BASE", "MANGA18_API_BASE") or "")
-    model = (cfg.get("model") or (preset.model if preset else "")
-             or _env("MANGA_LLM_MODEL", "MANGA18_MODEL") or "")
+    # 环境变量要能覆盖服务商预设：Docker 里把 ollama 地址设成容器内网的
+    # http://ollama:11434/v1，若让 preset 的 127.0.0.1 抢先，webapp 会连自己、
+    # 必然失败。顺序与上面文档字符串一致：环境变量 > 服务商预设。
+    base = (cfg.get("base") or cfg.get("api_base")
+            or _env("MANGA_LLM_BASE", "MANGA18_API_BASE")
+            or (preset.base if preset else "") or "")
+    model = (cfg.get("model")
+             or _env("MANGA_LLM_MODEL", "MANGA18_MODEL")
+             or (preset.model if preset else "") or "")
     key = (cfg.get("key") or cfg.get("api_key") or ""
            or _env("MANGA_LLM_KEY", "MANGA18_API_KEY"))
 

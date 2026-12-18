@@ -67,6 +67,16 @@ docker compose -f deploy/docker-compose.all.yml -f deploy/docker-compose.all.gpu
 
 访问 `http://localhost:8080`。详情见 [docs/DOCKER.md](docs/DOCKER.md)。
 
+要接本机大模型 Ollama（镜像已内置 ollama 客户端与本地 OCR，翻译走 ollama），再叠一层：
+
+```bash
+docker compose -f deploy/docker-compose.all.yml \
+               -f deploy/docker-compose.all.ollama.yml up -d --build
+# GPU 机器再加 -f deploy/docker-compose.all.gpu.yml，ollama 与 webapp 都用显卡
+```
+
+复用宿主机 `~/.ollama/models`，ollama 仅在 docker 内网可达，不占宿主机 11434 端口。
+
 传统双容器版（轻量 webapp + 独立 ocr 服务）：`docker compose -f deploy/docker-compose.yml up -d --build`。
 
 有 NVIDIA 显卡时用 GPU 版（OCR/翻译提速 5~10 倍）：

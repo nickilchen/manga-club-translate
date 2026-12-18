@@ -1,0 +1,57 @@
+name: manga-club-translate-all
+
+# ============================================================================
+# Ollama 叠加层：给 all-in-one 单容器接一个本机大模型服务。
+#
+# all-in-one 镜像里已内置「调用 ollama 的客户端代码」（manga_llm.py 的
+# provider=ollama）和本地 OCR（RapidOCR），所以这里只需补一个 ollama 服务端：
+#   OCR + 嵌字  → 容器内本地完成
+#   翻译        → 走容器内的 ollama（OpenAI 兼容接口）
+#
+# 复用宿主机已下载的 ~/.ollama/models，模型不用重下。
+# 容器内 ollama 不映射宿主端口：宿主机 supervisord 可能已占用 11434，
+# webapp 通过 docker 内网 http://ollama:11434/v1 访问即可，互不冲突。
+#
+# 用法（叠加在 all-in-one 编排之上）：
+#   docker compose -f deploy/docker-compose.all.yml \
+#                  -f deploy/docker-compose.all.ollama.yml up -d --build
+#
+# GPU 机器再加一层显卡透传（ollama 与 webapp 都能用卡）：
+#   docker compose -f deploy/docker-compose.all.yml \
+#                  -f deploy/docker-compose.all.ollama.yml \
+#                  -f deploy/docker-compose.all.gpu.yml up -d --build
+#
+# 首次若模型目录为空，进容器拉一次：
+#   docker exec -it manga-ollama-all ollama pull qwen2.5:7b
+# ============================================================================
+
+services:
+  # ---------- 本机大模型（OpenAI 兼容接口，仅在 docker 内网可达）----------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: manga-ollama-all
+    restart: unless-stopped
+    volumes:
+      # 复用宿主机已下载的模型（qwen2.5:7b 约 4.7G），避免重复下载
+      - ${OLLAMA_MODELS_HOST:-/root/.ollama/models}:/root/.ollama/models
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: "30m"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 5
+
+  # ---------- 覆盖 webapp：翻译切到 ollama，OCR/嵌字仍在容器内 ----------
+  webapp:
+    environment:
+      MANGA_OCR_ENGINE: "llm"
+      MANGA_LLM_PROVIDER: "ollama"
+      MANGA_LLM_BASE: "http://ollama:11434/v1"
+      MANGA_LLM_MODEL: "qwen2.5:7b"
+      # 本机 Ollama 无需 key，MANGA_LLM_KEY 留空即可
+    depends_on:
+      ollama:
+        condition: service_healthy
