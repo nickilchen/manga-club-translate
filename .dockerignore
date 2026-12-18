@@ -1,0 +1,54 @@
+# 根目录构建上下文瘦身：镜像只需要运行时代码，模型走卷挂载。
+# 不排除 src/*.py 和 src/*.html（Dockerfile 的 COPY 需要它们）。
+
+# 版本控制与 IDE
+.git
+.gitignore
+.github
+.vscode
+.idea
+.DS_Store
+
+# 敏感信息（口令、令牌、隧道私钥）
+.token
+.public_url
+.ngrok_token
+.ngrok_domain
+.ngrok.yml
+deploy/.run/
+deploy/logs/
+deploy/named-tunnel/cloudflared/
+deploy/.env
+
+# 运行产物与缓存
+outputs/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+debug/
+*.log
+_t_*/
+*.bak
+
+# 大体积模型（绝不进构建上下文，镜像里通过卷 /models 挂载）
+src/models/
+src/ocr/models/
+src/ocr/uploads/
+src/ocr/.vlvenv/
+src/ocr/outputs/
+models/
+deploy/.venv-llm/
+
+# 构建产物 / 打包中间物
+mobile/build/
+mobile/app/build/
+desktop/build/
+desktop/dist/
+*.egg-info/
+
+# 文档与测试不进镜像
+docs/
+tests/
+*.md
+*.bat
