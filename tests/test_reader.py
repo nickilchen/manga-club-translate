@@ -297,3 +297,24 @@ def test_manage_rejects_path_traversal(lib: Path):
 def test_delete_chapter_missing_raises(lib: Path):
     with pytest.raises(reader.ReaderError):
         reader.delete_chapter(lib, "Demo Manga", 999)
+
+
+def test_reader_html_mobile_ready():
+    """阅读页移动端适配：视口/安全区、底部工具条、id 不重复。"""
+    import re
+    html = (ROOT / "src" / "reader.html").read_text(encoding="utf-8")
+    assert "viewport-fit=cover" in html
+    for token in ("safe-area-inset-top", "safe-area-inset-bottom",
+                  "safe-area-inset-left", "safe-area-inset-right"):
+        assert token in html
+    for bid in ("ptChapters", "ptVariant", "ptMode", "pager", "stage", "pgRange"):
+        assert f'id="{bid}"' in html
+    # 手机短边 <500 时禁用双页
+    assert "function allowDouble()" in html
+    assert "Math.min(window.innerWidth, window.innerHeight) >= 500" in html
+    # 双击/捏合缩放与横向拖动
+    assert "function toggleZoomAt" in html
+    assert "touch-action:pan-x pan-y" in html
+    ids = re.findall(r'\bid="([^"]+)"', html)
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    assert not dup, f"重复的 id: {dup}"
