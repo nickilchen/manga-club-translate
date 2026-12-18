@@ -51,6 +51,11 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from pydantic import BaseModel
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 
+# 魔塔创空间持久化：必须在 manga18_* 模块之前导入——那些模块在 import 时
+# 就会读取 MANGA_* 环境变量锁定模型目录，晚一步重定向就失效。本地无
+# /mnt/workspace 时本模块自动跳过，行为不变。
+import manga_persist  # noqa: F401
+
 import manga18_dl as core
 import manga18_translate as tr
 import manga_gpu
