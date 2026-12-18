@@ -20,7 +20,8 @@
 │   ├── reader.html           # 在线阅读器（书架 + 阅读）
 │   ├── manga_pipeline.py     # 汉化流水线
 │   ├── manga18_dl.py         # 站点抓取核心
-│   ├── manga18_translate.py  # 翻译引擎（vision / llm / ocr / localmt …）
+│   ├── manga18_translate.py  # 翻译引擎（vision / llm / ocr / localmt / v3 …）
+│   ├── manga_v3.py           # v3.2 整页流水线（RT-DETR + 双 OCR + SAM/LaMa 字形擦除）
 │   ├── manga_llm.py          # 大模型客户端 + 整页批量翻译
 │   ├── manga_gpu.py          # GPU 探测（CUDA / MPS / onnxruntime EP）
 │   ├── manga_reader.py       # 书架、章节、进度、图片代理
@@ -116,11 +117,28 @@ APK 是 Android WebView 壳，加载同一个 Web 服务地址，默认直接进
 | `vision` | 大模型 | 同一个模型 | 是 | OCR 认不出的艺术字兜底 |
 | `ocr` | RapidOCR | 免费接口链 | 是 | 没 Key 又不想下模型 |
 | `local` / `umi` / `paddle` / `ppocr` | 外部服务 | 各自配套 | 视配置 | 已有服务或特定引擎 |
+| `v3` | RT-DETR + DBNet + Qota / Manga-ft | 站点翻译链 / Tri-1.8B | 视翻译后端 | 韩漫整页：字形级擦除 + LaMa 修复 + Noto 排版 |
 
 大模型支持 OpenAI / DeepSeek / 通义 / 智谱 / Kimi / 硅基流动 / OpenRouter / Gemini，
 以及本机 Ollama / vLLM / LM Studio —— 都是 OpenAI 兼容接口，换 base 即可。
 
 配置与调优见 [docs/LLM_GPU.md](docs/LLM_GPU.md)。
+
+### v3.2 整页流水线（`engine=v3`）
+
+面向**韩文原页**的 7 阶段流水线：RT-DETR 布局检测 → DBNet 行分割 → Qota（气泡内）/
+Manga-ft（气泡外拟声词）双 OCR → 站点翻译链（LLM / NLLB / 免费 / Tri）→
+**字形级 mask 擦除**（SAM ViT-B + LaMa 补背景）→ Noto 排版。核心模型仅约 73 MB，
+增强模型（Manga-ft 1.6 GB / SAM 375 MB / LaMa 208 MB）可选，缺了自动降级。
+
+```bash
+bash deploy/download_v3_models.sh core    # 核心三个模型
+bash deploy/download_v3_models.sh all     # 含增强模型（约 9.5 GB，Tri 一般不需要）
+pip install -r deploy/requirements-v3.txt # v3 依赖（onnxruntime / segment-anything / torch）
+```
+
+网页端在「识别引擎」里选 **v3.2 流水线** 即可；完整说明见
+[docs/V3_PIPELINE.md](docs/V3_PIPELINE.md)。
 
 ---
 

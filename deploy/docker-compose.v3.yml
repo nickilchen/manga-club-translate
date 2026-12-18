@@ -1,0 +1,35 @@
+name: manga-club-translate-v3
+
+# v3.2 流水线单服务部署（webapp 自带检测/OCR/擦除/排版，不再依赖 ocr 容器）。
+#
+# 从仓库根目录运行：
+#   docker compose -f deploy/docker-compose.v3.yml up -d --build
+# 模型目录默认 ./src/models/v3（宿主机先跑一次：
+#   bash deploy/download_v3_models.sh core   # 必需三个约 73 MB
+#   bash deploy/download_v3_models.sh all    # 含 Manga-ft/SAM/LaMa/Tri 约 9.5 GB）
+services:
+  webapp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.v3
+    image: manga-club-webapp:v3
+    container_name: manga-webapp-v3
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      MANGA_TOKEN: "${MANGA_TOKEN:-}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_OUT: "/data/outputs"
+      MANGA_OCR_ENGINE: "${MANGA_OCR_ENGINE:-v3}"
+      MANGA_V3_MODEL_DIR: "/models/v3"
+      MANGA_DEVICE: "${MANGA_DEVICE:-auto}"
+      # 大模型（v3_translate=llm / auto 时生效；不填则 v3 自动走本机 NLLB 或免费链）
+      MANGA_LLM_PROVIDER: "${MANGA_LLM_PROVIDER:-}"
+      MANGA_LLM_BASE: "${MANGA_LLM_BASE:-}"
+      MANGA_LLM_KEY: "${MANGA_LLM_KEY:-}"
+      MANGA_LLM_MODEL: "${MANGA_LLM_MODEL:-}"
+      MANGA_LLM_GLOSSARY: "${MANGA_LLM_GLOSSARY:-}"
+    volumes:
+      - ../outputs:/data/outputs
+      - ../src/models/v3:/models/v3
+    restart: unless-stopped

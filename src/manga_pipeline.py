@@ -186,6 +186,14 @@ class PipelineOptions:
     llm_context: int = 8
     llm_hq: bool = False             # 最高准确率：VLM 识别 + LLM 翻译
 
+    # -- v3.2 流水线（engine=v3）--
+    v3_model_dir: str = ""           # 模型目录（默认 MANGA_V3_MODEL_DIR 或 models/v3）
+    v3_render: str = "v3"            # v3 字形级擦除+排版 | self 本项目渲染器
+    v3_sam: bool = True
+    v3_lama: bool = True
+    v3_ft: bool = True
+    v3_translate: str = "auto"       # auto | llm | localmt | free | tri
+
     dry_run: bool = False           # 只列计划，不下载不翻译
 
     def out_root(self, title: str) -> Path:
@@ -370,6 +378,12 @@ class Pipeline:
             llm_glossary=o.llm_glossary or "",
             llm_context=int(o.llm_context or 8),
             llm_hq=bool(o.llm_hq),
+            v3_model_dir=o.v3_model_dir or "",
+            v3_render=o.v3_render or "v3",
+            v3_sam=bool(o.v3_sam),
+            v3_lama=bool(o.v3_lama),
+            v3_ft=bool(o.v3_ft),
+            v3_translate=o.v3_translate or "auto",
         )
 
     # -- 选漫画 ----------------------------------------------------------
@@ -871,9 +885,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_r.add_argument("--chapters", default="", help='要汉化的话，例如 "3-8,12,15-"（默认全部）')
     sp_r.add_argument("--out", default="", help="输出目录（默认 ./downloads）")
     sp_r.add_argument("--engine", default="localmt",
-                      choices=("localmt", "local", "vision", "llm", "ocr", "paddle", "ppocr", "umi"),
+                      choices=("localmt", "local", "vision", "llm", "ocr", "paddle", "ppocr",
+                               "umi", "v3"),
                       help="localmt=本地识别+本地翻译(完整离线，默认)；"
-                           "llm=本地识别+大模型翻译")
+                           "llm=本地识别+大模型翻译；"
+                           "v3=v3.2 整页流水线（RT-DETR + 双 OCR + SAM/LaMa 字形擦除）")
     sp_r.add_argument("--mode", default="overlay", choices=("overlay", "text", "json", "all"))
     sp_r.add_argument("--pages", default="", help='只翻某几页，例如 "1-5,8"')
     sp_r.add_argument("--dl-jobs", type=int, default=5, help="下载并发（默认 5）")
@@ -910,6 +926,20 @@ def _build_parser() -> argparse.ArgumentParser:
     m.add_argument("--llm-temperature", type=float, default=0.3)
     m.add_argument("--llm-hq", action="store_true",
                    help="最高准确率：服务端漫画 VLM 逐气泡识别原文 + 大模型翻译（需 manga-ocr HQ 可用）")
+    w = sp_r.add_argument_group("v3.2 流水线（--engine v3）")
+    w.add_argument("--v3-model-dir", default="",
+                   help="v3 模型目录（默认 MANGA_V3_MODEL_DIR 或 src/models/v3）")
+    w.add_argument("--v3-render", default="v3", choices=("v3", "self"),
+                   help="v3=流水线字形级擦除+排版（默认）；self=用本项目渲染器")
+    w.add_argument("--v3-translate", default="auto",
+                   choices=("auto", "llm", "localmt", "free", "tri"),
+                   help="v3 的翻译后端：auto 有 LLM 用 LLM 否则本机 NLLB；tri=本机 Tri-1.8B")
+    w.add_argument("--no-v3-sam", action="store_true",
+                   help="关闭 SAM 字形级分割（text_free 改用笔画/墨迹 mask）")
+    w.add_argument("--no-v3-lama", action="store_true",
+                   help="关闭 LaMa 背景修复（改用 OpenCV TELEA）")
+    w.add_argument("--no-v3-ft", action="store_true",
+                   help="关闭 Manga-ft 拟声词/艺术字识别（改用 Qota）")
 
     sub.add_parser("doctor", help="检查环境（Pillow / 字体 / 本地服务）")
     return p
@@ -953,6 +983,12 @@ def _opt_from_args(a) -> PipelineOptions:
     o.llm_context = int(getattr(a, "llm_context", 8) or 8)
     o.llm_temperature = float(getattr(a, "llm_temperature", 0.3) or 0.3)
     o.llm_hq = bool(getattr(a, "llm_hq", False))
+    o.v3_model_dir = getattr(a, "v3_model_dir", "") or ""
+    o.v3_render = getattr(a, "v3_render", "v3") or "v3"
+    o.v3_sam = not getattr(a, "no_v3_sam", False)
+    o.v3_lama = not getattr(a, "no_v3_lama", False)
+    o.v3_ft = not getattr(a, "no_v3_ft", False)
+    o.v3_translate = getattr(a, "v3_translate", "auto") or "auto"
     return o
 
 

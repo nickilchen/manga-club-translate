@@ -339,6 +339,7 @@
             <option value="umi">Umi-OCR（本机）</option>
             <option value="paddle">PaddleOCR（在线）</option>
             <option value="ppocr">PP-OCR（在线）</option>
+            <option value="v3">v3.2 流水线（RT-DETR + 双 OCR + SAM 字形擦除）</option>
             <option value="vision">视觉大模型（按图计费）</option>
           </select>
         </div>
@@ -381,6 +382,34 @@
             <button class="btn sm" type="button" onclick="testLlm()">测试连接</button>
             <span id="llmStatus" style="font-size:12px;color:var(--ink3)"></span>
           </div>
+        </div>
+        <!-- v3.2 流水线：只在 engine=v3 时显示 -->
+        <div class="field wide v3opt" style="display:none">
+          <label>v3 翻译后端</label>
+          <select id="optV3Translate" onchange="onEngineChange()">
+            <option value="auto" selected>自动（有 LLM 用 LLM，否则本机 NLLB）</option>
+            <option value="llm">大模型（用上面「大模型」栏的配置）</option>
+            <option value="localmt">本机 NLLB（完整离线）</option>
+            <option value="free">在线免费接口链</option>
+            <option value="tri">本机 Tri-1.8B（需单独下载 7 GB）</option>
+          </select>
+          <div class="hint" id="v3Hint">v3.2 流水线：RT-DETR 检测 + DBNet 行分割 + Qota / Manga-ft 双 OCR + SAM/LaMa 字形级擦除 + Noto 排版。</div>
+        </div>
+        <div class="field v3opt" style="display:none">
+          <label>v3 出图方式</label>
+          <select id="optV3Render">
+            <option value="v3" selected>流水线字形级擦除 + 排版（推荐）</option>
+            <option value="self">本项目渲染器（只用 v3 识别）</option>
+          </select>
+        </div>
+        <div class="field v3opt" style="display:none">
+          <label>v3 增强模型</label>
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            <label style="margin:0;font-size:12.5px"><input type="checkbox" id="optV3Sam" checked> SAM 字形分割</label>
+            <label style="margin:0;font-size:12.5px"><input type="checkbox" id="optV3Lama" checked> LaMa 补背景</label>
+            <label style="margin:0;font-size:12.5px"><input type="checkbox" id="optV3Ft" checked> Manga-ft 拟声词</label>
+          </div>
+          <div class="hint">缺模型会自动降级（SAM→笔画 mask、LaMa→TELEA、Manga-ft→Qota），不会整话失败。</div>
         </div>
         <div class="field">
           <label>本地服务地址</label>
@@ -639,6 +668,21 @@ async function checkHealth(manual) {
       $('ltLlm').title = (ll.detail || '') + '\n点「测试连接」可真连一次';
     } else {
       $('ltLlm').style.display = 'none';
+    }
+    // v3 流水线提示：就绪时列出可用增强模型，缺模型时给出下载方式
+    const v3el = $('v3Hint');
+    if (v3el) {
+      const v3 = d.v3 || {};
+      if (v3.ok) {
+        const f = v3.features || {};
+        const on = ['ft', 'sam', 'lama'].filter(k => f[k]);
+        v3el.textContent = 'v3.2 就绪：RT-DETR + DBNet + Qota' +
+          (on.length ? ' + ' + on.join(' / ') : '（仅基础擦除，无 SAM/LaMa/Manga-ft）') +
+          ' · 模型目录 ' + (v3.model_dir || '');
+      } else {
+        v3el.textContent = 'v3.2 未就绪：' + (v3.detail || '缺模型') +
+          '（可在「模型管理」下载 v3 模型，或运行 python3 src/manga_v3.py download core）';
+      }
     }
     $('outPath').textContent = '产物：' + (d.out_dir || 'outputs');
     $('outPath').title = '服务端产物目录（相对程序目录）';
@@ -1009,9 +1053,15 @@ function updateCount() {
 /* ---------------- 设置 ---------------- */
 function onEngineChange() {
   const v = $('optEngine').value;
+  const v3mt = $('optV3Translate') ? $('optV3Translate').value : 'auto';
+  // v3 选了大模型后端（或自动且界面填了大模型）时，把大模型配置栏一起显示出来
+  const showLlm = v === 'llm' || (v === 'v3' && (v3mt === 'llm' || v3mt === 'auto'));
   $('optLocalUrl').disabled = !(v === 'local');
   document.querySelectorAll('.llm').forEach(el => {
-    el.style.display = (v === 'llm') ? '' : 'none';
+    el.style.display = showLlm ? '' : 'none';
+  });
+  document.querySelectorAll('.v3opt').forEach(el => {
+    el.style.display = (v === 'v3') ? '' : 'none';
   });
   refreshLlmLight(v === 'llm');
   saveLlmLocal();
@@ -1129,6 +1179,11 @@ function collectOpts() {
     llm_context: +$('optLlmCtx').value || 0,
     llm_temperature: +$('optLlmTemp').value || 0.3,
     llm_hq: $('optLlmHq').checked,
+    v3_translate: $('optV3Translate') ? $('optV3Translate').value : 'auto',
+    v3_render: $('optV3Render') ? $('optV3Render').value : 'v3',
+    v3_sam: $('optV3Sam') ? $('optV3Sam').checked : true,
+    v3_lama: $('optV3Lama') ? $('optV3Lama').checked : true,
+    v3_ft: $('optV3Ft') ? $('optV3Ft').checked : true,
   };
 }
 
@@ -1136,7 +1191,9 @@ function collectOpts() {
 async function startJob() {
   if (!state.manga || !state.sel.size) return;
   const opts = collectOpts();
-  if (opts.engine === 'llm') {
+  const needLlm = opts.engine === 'llm' ||
+    (opts.engine === 'v3' && opts.v3_translate === 'llm');
+  if (needLlm) {
     const local = /127\.0\.0\.1|localhost|192\.168\.|10\./.test(opts.llm_base || '');
     if (!opts.llm_base || !opts.llm_model) {
       toast('大模型还没配好：先选服务商或填接口地址 + 模型', 3500);

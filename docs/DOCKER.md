@@ -171,3 +171,16 @@ docker push nickill/manga-club-ocr:latest
 ports:
   - "127.0.0.1:8080:8080"
 ```
+
+## v3.2 流水线镜像（可选）
+
+需要 `engine=v3`（RT-DETR + DBNet + Qota + SAM/LaMa）时用专门的镜像，它比轻量
+webapp 镜像多装 `deploy/requirements-v3.txt`，且不依赖 ocr 容器：
+
+```bash
+bash deploy/download_v3_models.sh core    # 模型先下到 src/models/v3（宿主机）
+docker compose -f deploy/docker-compose.v3.yml up -d --build
+```
+
+模型通过卷 `../src/models/v3:/models/v3` 挂载，不打进镜像；没有模型也能启动，
+界面会提示缺哪些。详见 [V3_PIPELINE.md](V3_PIPELINE.md)。

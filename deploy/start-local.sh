@@ -48,6 +48,8 @@ TOKEN_FILE="$DIR/named-tunnel/cloudflared/tunnel.token"
 QWENPUTER_PORT="${QWENPUTER_PORT:-11435}"
 QWENPUTER_MODEL_DIR="${QWENPUTER_MODEL_DIR:-/workspace/models/qwenputer-fs}"
 LLM_VENV_PY="$DIR/.venv-llm/bin/python"
+# v3.2 流水线（engine=v3）模型目录，缺模型不影响启动，只会在界面提示未就绪
+MANGA_V3_MODEL_DIR="${MANGA_V3_MODEL_DIR:-$PROJ/src/models/v3}"
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -144,6 +146,7 @@ start_web() {
       MANGA_LLM_KEY="$MANGA_LLM_KEY" \
       MANGA_LLM_MODEL="$MANGA_LLM_MODEL" \
       MANGA_LLM_GLOSSARY="$MANGA_LLM_GLOSSARY" \
+      MANGA_V3_MODEL_DIR="$MANGA_V3_MODEL_DIR" \
       "$PY" webapp.py --host 0.0.0.0 --port "$WEB_PORT" >>"$LOG_DIR/webapp.log" 2>&1 ) &
   echo $! > "$RUN_DIR/webapp.pid"
   wait_http "http://127.0.0.1:$WEB_PORT/api/health?t=$MANGA_TOKEN" 60 "Web 控制台"
@@ -187,4 +190,9 @@ echo "== 完成 =="
 echo "  本机地址: http://127.0.0.1:$WEB_PORT/?t=$MANGA_TOKEN"
 echo "  引擎    : $MANGA_OCR_ENGINE（LLM: $MANGA_LLM_PROVIDER / $MANGA_LLM_MODEL @ $MANGA_LLM_BASE）"
 echo "  产物目录: $MANGA_OUT"
+if [ -d "$MANGA_V3_MODEL_DIR" ]; then
+  echo "  v3 模型 : $MANGA_V3_MODEL_DIR（status: bash deploy/download_v3_models.sh status）"
+else
+  echo "  v3 模型 : 未下载（engine=v3 需先跑 bash deploy/download_v3_models.sh core）"
+fi
 echo "  停止    : bash deploy/stop-local.sh"

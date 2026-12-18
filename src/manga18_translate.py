@@ -1921,6 +1921,16 @@ class TranslateOptions:
     llm_context: int = 8
     llm_hq: bool = False                   # 最高准确率：服务端 VLM 逐气泡识别原文，再交 LLM 翻译
 
+    # ---- v3.2 整页流水线参数（engine=v3 时生效）----
+    # 检测 RT-DETR + 行分割 DBNet + 双 OCR（Qota / Manga-ft）+ 字形级擦除（SAM/LaMa）
+    # + 中文排版。翻译交给站点现有的翻译链（v3_translate 选），不强制 Tri-1.8B。
+    v3_model_dir: str = ""          # 模型目录，空 = MANGA_V3_MODEL_DIR 或 models/v3
+    v3_render: str = "v3"           # v3 = 流水线自己的 SAM 字形擦除+排版；self = 用本项目渲染器
+    v3_sam: bool = True             # text_free 用 SAM 字形级 mask（缺模型自动回退）
+    v3_lama: bool = True            # 擦除后用 LaMa 补背景（缺模型自动回退 TELEA）
+    v3_ft: bool = True              # text_free 用 Manga-ft VLM 识别（缺模型自动回退 Qota）
+    v3_translate: str = "auto"      # auto | llm | localmt | free | tri
+
     # ---- 免费翻译链参数（走 ocr / paddle / ppocr / umi 任何一个都要用）----
     # 这一组不属于某个识别引擎：识别完之后，把**文本**交给免费接口去翻，
     # 这一步四条路完全一样。
@@ -1970,6 +1980,11 @@ class TranslateOptions:
     def use_llm(self) -> bool:
         """本地 OCR 识别 + 大模型翻译（云端 API 或本机 vLLM/Ollama）。"""
         return (self.engine or "vision").lower() == "llm"
+
+    @property
+    def use_v3(self) -> bool:
+        """v3.2 整页流水线（RT-DETR 检测 + 双 OCR + SAM/LaMa 字形擦除 + 排版）。"""
+        return (self.engine or "vision").lower() in ("v3", "v3.2", "v32", "pipeline3")
 
     @property
     def service_render(self) -> bool:
@@ -2036,6 +2051,18 @@ class TranslateOptions:
             parts = ["hq" if self.local_hq else "fast",
                      "svc" if (self.local_render or "self").lower() == "service" else "self",
                      "" if self.render.translate_sfx else "nosfx"]
+        elif e in ("v3", "v3.2", "v32", "pipeline3"):
+            # v3 流水线：识别模型固定（RT-DETR + DBNet + Qota/FT），但开关会改变
+            # 结果（关 SAM 换擦除算法、关 FT 换 OCR 回退、换渲染器出图不同、换翻译
+            # 后端译文不同），全部进摘要。翻译后端用哪个模型由 llm_* 等参数决定，
+            # 那部分本来就会改变缓存内容，这里只记后端类型。
+            parts = ["sam" if self.v3_sam else "nosam",
+                     "lama" if self.v3_lama else "nolama",
+                     "ft" if self.v3_ft else "noft",
+                     f"r-{(self.v3_render or 'v3').lower()}",
+                     f"mt-{(self.v3_translate or 'auto').lower()}",
+                     "sfx" if self.render.translate_sfx else "nosfx"]
+            e = "v3"
         elif e in ("ocr", "localmt", "llm"):
             # localmt / llm 与 ocr 用同一套识别参数；翻译引擎不同靠前缀 e 区分，缓存不会串。
             # llm 还要把模型名、术语表、上下文条数算进去 —— 换模型/改术语表译文就变了，
@@ -2105,6 +2132,7 @@ class Translator:
         self._ppocr = None
         self._umi = None
         self._local = None
+        self._v3 = None                 # v3.2 流水线引擎（惰性加载，模型/依赖都不轻）
         self._mt = mt
         self._paddle_disabled = False   # token 缺失/接口不通时整章降级到本地 OCR
         self._ppocr_disabled = False    # 同上，PP-OCRv6 那条路单独记
@@ -2289,6 +2317,96 @@ class Translator:
             self._local = eng
             return eng
 
+    def _v3_engine(self, opt: TranslateOptions):
+        """v3.2 流水线引擎（检测 + 双 OCR + 字形擦除 + 排版），惰性加载。
+
+        模型/依赖不齐时抛 TranslateError（带下载命令），由调用方决定是否走
+        engine_fallback 退回常规引擎。
+        """
+        if self._v3 is not None:
+            return self._v3
+        with self._init_lock:
+            if self._v3 is not None:
+                return self._v3
+            try:
+                import manga_v3
+            except ImportError as e:  # pragma: no cover
+                raise TranslateError(f"缺 manga_v3.py（v3.2 流水线引擎）：{e}") from e
+            vo = manga_v3.V3Options(
+                model_dir=opt.v3_model_dir or "",
+                use_sam=bool(opt.v3_sam),
+                use_lama=bool(opt.v3_lama),
+                use_ft=bool(opt.v3_ft),
+                translate_sfx=bool(opt.render.translate_sfx),
+                font_path=opt.fonts_path or "",
+            )
+            eng = manga_v3.V3Engine(vo, log=self.log)
+            try:
+                summary = eng.check()
+            except manga_v3.V3Error as e:
+                raise TranslateError(str(e)) from e
+            self.log(f"流水线引擎：v3.2 · {summary}")
+            self._v3 = eng
+            return eng
+
+    def _v3_translate_backend(self, opt: TranslateOptions) -> str:
+        """v3 的翻译后端。auto = 有可用 LLM 就用 LLM，否则本机 NLLB，最后免费链。"""
+        want = (opt.v3_translate or "auto").strip().lower()
+        if want in ("llm", "localmt", "free", "tri"):
+            return want
+        try:
+            import manga_llm
+            cfg = manga_llm.load_config(
+                {"provider": opt.llm_provider, "base": opt.llm_base,
+                 "key": opt.llm_key, "model": opt.llm_model,
+                 "proxy": self.cfg.proxy},
+                provider=opt.llm_provider)
+            if cfg.base and cfg.model and (cfg.key or cfg.is_local):
+                return "llm"
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import manga18_local_translate as lt
+            if lt.have_engine():
+                return "localmt"
+        except Exception:  # noqa: BLE001
+            pass
+        return "free"
+
+    def _v3_translator(self, opt: TranslateOptions, backend: str):
+        """按后端返回 translate(texts, src) -> list[str] 的可调用对象。"""
+        if backend == "tri":
+            import manga_v3
+            tri_dir = str(Path(opt.v3_model_dir) / "tri18b") if opt.v3_model_dir else ""
+            tr = manga_v3.TriTranslator(tri_dir, glossary=opt.llm_glossary or "",
+                                        log=self.log)
+            # Tri 未下载时立刻给明确错误，而不是等翻第一页才失败
+            if not (tr.dir / "config.json").is_file():
+                raise TranslateError(
+                    f"v3 翻译后端选了 Tri-1.8B，但模型不在 {tr.dir}。\n"
+                    "  要么运行 python3 src/manga_v3.py download tri，"
+                    "要么把翻译后端改成 auto / llm / localmt / free")
+            return tr
+        mt = self._mt_engine(opt, force=backend)
+        return mt
+
+    def _v3_render_page(self, path: Path, blocks: Sequence[Block],
+                        opt: TranslateOptions, dst: Path) -> Path:
+        """用 v3 流水线自己的擦除 + 排版出图（SAM 字形 mask / LaMa / Noto 排版）。"""
+        eng = self._v3_engine(opt)
+        items = []
+        for b in blocks:
+            if not b.zh:
+                continue
+            cls = "text_free" if b.kind == "stroke" else "bubble"
+            items.append({"box": list(b.box), "cls": cls, "ko": b.text, "zh": b.zh})
+        if not items:
+            # 没有译文：原图直接复制一份，别让输出目录缺页
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(path.read_bytes())
+            return dst
+        return eng.render_page(path, items, dst)
+
     def _fonts_lazy(self, opt: TranslateOptions):
         """兜底字体：只在「本该服务端出图、结果没出成」时才加载。
 
@@ -2304,14 +2422,17 @@ class Translator:
                 self.log(f"嵌字字体（兜底）：{self._fonts_cache.path}")
         return self._fonts_cache
 
-    def _mt_engine(self, opt: TranslateOptions):
+    def _mt_engine(self, opt: TranslateOptions, force: Optional[str] = None):
+        """翻译引擎。force 用于 v3 流水线按 v3_translate 指定后端（llm/localmt/...），
+        其余引擎传 None，按 opt.engine 分派（保持原行为）。"""
         if self._mt is not None:
             return self._mt
         with self._init_lock:
             if self._mt is not None:
                 return self._mt
+            kind = (force or opt.engine or "").lower()
             # localmt：识别与翻译都在本机，不连任何在线翻译接口
-            if (opt.engine or "").lower() == "localmt":
+            if kind == "localmt":
                 try:
                     import manga18_local_translate as lt
                 except ImportError as e:  # pragma: no cover
@@ -2321,7 +2442,7 @@ class Translator:
                 self._mt = tr
                 return tr
             # llm：本地 OCR 认字 + 大模型翻文本（云端 API 或本机 vLLM/Ollama）
-            if (opt.engine or "").lower() == "llm":
+            if kind == "llm":
                 try:
                     import manga_llm
                 except ImportError as e:  # pragma: no cover
@@ -2399,6 +2520,8 @@ class Translator:
 
     def _ask_page(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
         """翻译一页。按引擎分派。"""
+        if opt.use_v3:
+            return self._ask_page_v3(path, opt)
         if opt.use_local:
             return self._ask_page_local(path, opt)
         if opt.use_paddle:
@@ -2421,6 +2544,69 @@ class Translator:
                 return self._ask_page_local(path, opt)
             return self._ask_page_ocr(path, opt)
         return self._ask_page_vision(path, opt)
+
+    # -- v3.2 流水线（engine=v3）------------------------------------------
+    def _ask_page_v3(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
+        """v3.2 整页流水线：RT-DETR 检测 → DBNet 行分割 → Qota/Manga-ft 双 OCR
+        → 站点翻译链（LLM/NLLB/免费/Tri）→ 返回 Block（kind 标 stroke/bubble）。
+
+        擦除与排版不在这里做：`translate_folder` 会按 `opt.v3_render` 决定用
+        流水线的字形级擦除还是本项目渲染器（缓存命中的页也能走同一条出图路径）。
+        模型缺失/依赖不全且开了 engine_fallback 时退回常规引擎，不让整话失败。
+        """
+        try:
+            eng = self._v3_engine(opt)
+        except Exception as e:  # noqa: BLE001
+            if not opt.engine_fallback:
+                raise
+            self.log(f"  · v3.2 流水线不可用（{type(e).__name__}: "
+                     f"{str(e).splitlines()[0]}），退回常规引擎")
+            return self._ask_page_fallback(path, opt)
+
+        try:
+            items = eng.read_page(path)
+        except Exception as e:  # noqa: BLE001
+            if not opt.engine_fallback:
+                raise TranslateError(f"v3 识别这一页失败：{type(e).__name__}: {e}") from e
+            self.log(f"  · {path.name}：v3 识别失败（{type(e).__name__}: {e}），"
+                     f"本页退回常规引擎")
+            return self._ask_page_fallback(path, opt)
+
+        if not items:
+            return "ko", [], 1
+
+        backend = self._v3_translate_backend(opt)
+        try:
+            tr = self._v3_translator(opt, backend)
+        except Exception as e:  # noqa: BLE001
+            raise TranslateError(f"v3 翻译后端 {backend} 不可用：{e}") from e
+
+        try:
+            done, skipped = eng.translate_items(
+                items, tr.translate, src="ko",
+                translate_sfx=bool(opt.render.translate_sfx))
+        except Exception as e:  # noqa: BLE001
+            raise TranslateError(f"v3 翻译失败（后端 {backend}）：{type(e).__name__}: {e}") from e
+
+        blocks: List[Block] = []
+        for it in done:
+            blocks.append(Block(box=tuple(it["box"]), text=it["ko"], zh=it["zh"],
+                                kind=("stroke" if it["cls"] == "text_free" else "bubble")))
+        if skipped:
+            self.log(f"  · {path.name}[v3]：识别 {len(items)} 行 → {len(blocks)} 条译文，"
+                     f"跳过 {len(skipped)} 条（"
+                     + "、".join(sorted({s["reason"] for s in skipped})) + "）")
+        else:
+            self.log(f"  · {path.name}[v3]：识别 {len(items)} 行 → {len(blocks)} 条译文")
+        return "ko", blocks, 1
+
+    def _ask_page_fallback(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
+        """v3 不可用时的兜底：按环境选本机 OCR / 外部 ocr 服务 / LLM。"""
+        if opt.use_llm:
+            return self._ask_page_llm_hq(path, opt)
+        if self._local_ocr_available():
+            return self._ask_page_ocr(path, opt)
+        return self._ask_page_local(path, opt)
 
     def _ask_page_ocr(self, path: Path, opt: TranslateOptions) -> Tuple[str, List[Block], int]:
         return self._ask_page_recognized(path, opt, self._ocr_engine(opt), "RapidOCR")
@@ -2770,7 +2956,8 @@ class Translator:
             rep.pages = [PageResult(index=i, file=p) for i, p in enumerate(images, 1)]
             return rep
 
-        if opt.want_overlay and fonts is None and not opt.service_render:
+        if (opt.want_overlay and fonts is None and not opt.service_render
+                and not (opt.use_v3 and (opt.v3_render or "v3").lower() != "self")):
             raise TranslateError("嵌字模式需要加载中文字体，内部调用有误（fonts 未传入）。")
 
         self._cache: Dict[Path, TranslateCache] = {}
@@ -2813,14 +3000,26 @@ class Translator:
                         dst.write_bytes(svc)
                         res.out = dst
                     else:
-                        f = fonts
-                        if f is None:
-                            # 本该服务端出图却没出成（服务挂了 / 这页降级了），
-                            # 这时才真需要本地字体
-                            f = self._fonts_lazy(opt)
-                        res.out = render_page(path, res.blocks, f,  # type: ignore[arg-type]
-                                              dst=out_dir / path.name, opt=opt.render,
-                                              log=self.log)
+                        # v3 流水线：默认用它自己的字形级擦除（SAM/LaMa）+ 排版出图；
+                        # 选 v3_render=self 或出图失败时退回本项目渲染器。
+                        if opt.use_v3 and (opt.v3_render or "v3").lower() != "self":
+                            try:
+                                res.out = self._v3_render_page(
+                                    path, res.blocks, opt, out_dir / path.name)
+                            except Exception as e:  # noqa: BLE001
+                                self.log(f"  · {path.name}：v3 擦除/排版失败"
+                                         f"（{type(e).__name__}: {str(e).splitlines()[0]}），"
+                                         f"改用内置渲染")
+                                res.out = None
+                        if res.out is None:
+                            f = fonts
+                            if f is None:
+                                # 本该服务端出图却没出成（服务挂了 / 这页降级了），
+                                # 这时才真需要本地字体
+                                f = self._fonts_lazy(opt)
+                            res.out = render_page(path, res.blocks, f,  # type: ignore[arg-type]
+                                                  dst=out_dir / path.name, opt=opt.render,
+                                                  log=self.log)
             except TranslateError as e:
                 res.error = str(e)
             except Exception as e:  # noqa: BLE001

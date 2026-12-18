@@ -1,0 +1,24 @@
+# v3.2 整页流水线依赖（engine=v3，全 CPU）
+#
+# 安装：
+#   pip install -r deploy/requirements-webapp.txt -r deploy/requirements-v3.txt
+#
+# 说明：v3 的设计目标就是纯 CPU（onnxruntime CPU + torch bf16），不要求 GPU。
+# 站点 webapp 精简镜像（deploy/Dockerfile）默认不带这些，避免镜像膨胀；
+# 需要 v3 时用 deploy/Dockerfile.v3，或按上面命令装进本机环境。
+
+# 推理
+onnxruntime>=1.16
+numpy>=1.24
+opencv-python-headless>=4.8
+pillow>=10.0
+
+# SAM 字形级分割（可选模型；缺模型会自动降级，但代码 import 需要这个包）
+# 若 PyPI 装不上：pip install git+https://github.com/facebookresearch/segment-anything.git
+segment-anything>=1.0
+
+# Manga-ft v1.1（拟声词 VLM，可选）与 Tri-1.8B（可选翻译模型）都走 transformers
+torch>=2.0
+transformers>=4.40
+accelerate>=0.30
+safetensors>=0.4

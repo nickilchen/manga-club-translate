@@ -13,3 +13,8 @@ opencv-python-headless>=4.8
 pillow>=10.0
 numpy>=1.24
 tokenizers>=0.15
+
+# v3.2 流水线（engine=v3，可选；模型放 MANGA_V3_MODEL_DIR，见 deploy/download_v3_models.sh）
+transformers>=4.40
+accelerate>=0.30
+segment-anything>=1.0

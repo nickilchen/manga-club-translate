@@ -272,6 +272,13 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
         llm_glossary=o.get("llm_glossary") or "",
         llm_context=int(o.get("llm_context") or 8),
         llm_hq=bool(o.get("llm_hq")),
+        # -- v3.2 流水线（engine=v3）--
+        v3_model_dir=o.get("v3_model_dir") or "",
+        v3_render=o.get("v3_render") or "v3",
+        v3_sam=bool(o.get("v3_sam", True)),
+        v3_lama=bool(o.get("v3_lama", True)),
+        v3_ft=bool(o.get("v3_ft", True)),
+        v3_translate=o.get("v3_translate") or "auto",
     )
 
 
@@ -415,8 +422,25 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
         fonts_ok = False
     return {"ocr": ocr, "mt": mt_state, "site": site, "out_dir": OUT_DIR.name,
             "font": font, "fonts_ok": fonts_ok,
-            "gpu": manga_gpu.report(), "llm": _llm_state(),
+            "gpu": manga_gpu.report(), "llm": _llm_state(), "v3": _v3_state(),
             "jobs": len(JOBS)}
+
+
+def _v3_state() -> Dict[str, Any]:
+    """v3.2 流水线就绪状态：模型目录、缺哪些模型、哪些增强特性可用。"""
+    try:
+        import manga_v3
+        eng = manga_v3.V3Engine(manga_v3.V3Options(
+            model_dir=os.environ.get("MANGA_V3_MODEL_DIR") or ""))
+        st = eng.status()
+        return {"ok": st["ok"], "detail": st["detail"],
+                "model_dir": st["model_dir"], "missing": st["missing"],
+                "missing_optional": st["missing_optional"],
+                "features": st["features"]}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"v3 模块异常：{type(e).__name__}: {e}",
+                "model_dir": "", "missing": [], "missing_optional": [],
+                "features": {}}
 
 
 def _llm_state() -> Dict[str, Any]:
@@ -774,8 +798,9 @@ def api_system():
         "default_engine": DEFAULT_ENGINE,
         "gpu": manga_gpu.report(),
         "llm": _llm_state(),
+        "v3": _v3_state(),
         "presets": presets,
-        "engines": ["localmt", "llm", "vision", "ocr", "local", "umi", "paddle", "ppocr"],
+        "engines": ["localmt", "llm", "vision", "ocr", "local", "umi", "paddle", "ppocr", "v3"],
         "reader": reader.cache_stats(),
         "out_dir": str(OUT_DIR),
         "site": core.BASE,
@@ -867,6 +892,28 @@ MODEL_CATALOG: List[Dict[str, Any]] = [
     {"id": "ocr_latin", "name": "拉丁字母识别模型（PP-OCRv3）",
      "desc": "识别英/法/德/西等拉丁字母漫画文字。中英已内置，此项可选。",
      "size": 8_000_000, "kind": "ocr", "lang": "latin"},
+    # ---- v3.2 流水线（engine=v3）：核心三个是必需，其余可选（缺了自动降级）----
+    {"id": "v3_det", "name": "v3 · 布局检测 RT-DETR-v2 int8",
+     "desc": "找气泡 / 气泡内文字 / 气泡外艺术字框（ogkalu）。v3 流水线必需。",
+     "size": 43_800_000, "kind": "v3"},
+    {"id": "v3_md", "name": "v3 · 行分割 DBNet（manga_det_v0.2）",
+     "desc": "气泡内切文本行、text_free 找词框，也用于擦除时定位字形。v3 必需。",
+     "size": 1_800_000, "kind": "v3"},
+    {"id": "v3_qota", "name": "v3 · 气泡 OCR Qota-OCR",
+     "desc": "气泡内韩文识别（ONNX CTC，带词间空格）。v3 必需。",
+     "size": 27_000_000, "kind": "v3"},
+    {"id": "v3_ft", "name": "v3 · 艺术字 / 拟声词 OCR（Manga-ft v1.1）",
+     "desc": "PaddleOCR-VL 微调 VLM，读气泡外拟声词与艺术字。可选：缺了回退 Qota。",
+     "size": 1_636_000_000, "kind": "v3"},
+    {"id": "v3_sam", "name": "v3 · 字形级分割 SAM ViT-B",
+     "desc": "只圈出拟声词字形像素，保护底下插画。可选：缺了回退墨迹 mask。",
+     "size": 375_000_000, "kind": "v3"},
+    {"id": "v3_lama", "name": "v3 · 背景修复 LaMa（ONNX）",
+     "desc": "补全擦除后的插画背景（带颜色校正）。可选：缺了回退 OpenCV TELEA。",
+     "size": 208_000_000, "kind": "v3"},
+    {"id": "v3_tri", "name": "v3 · 翻译 Tri-1.8B（本机）",
+     "desc": "v3.2 原方案翻译模型。可选：站点一般直接用 LLM / NLLB，不需要它。",
+     "size": 7_237_000_000, "kind": "v3"},
 ]
 
 # 下载任务状态（单任务：同一时刻只允许一个下载，避免多线程抢同一个 .part）
@@ -881,6 +928,10 @@ MODEL_DL_LOCK = threading.Lock()
 def _model_state(mid: str) -> Dict[str, Any]:
     """单个模型是否已就绪 + 已占字节。"""
     try:
+        if mid.startswith("v3_"):
+            import manga_v3
+            return manga_v3.model_state(
+                mid[3:], os.environ.get("MANGA_V3_MODEL_DIR") or "")
         if mid == "nllb":
             import manga18_local_translate as lt
             files = [(lt.MODEL_DIR / rel) for rel in lt.FILES]
@@ -952,6 +1003,14 @@ def _model_worker(ids: List[str]) -> None:
                 ok = lt.ensure_models(log=log, on_progress=prog)
                 if not ok:
                     raise RuntimeError("离线翻译模型下载失败（详见日志）")
+            elif mid.startswith("v3_"):
+                import manga_v3
+                ok = manga_v3.ensure_model(
+                    mid[3:], os.environ.get("MANGA_V3_MODEL_DIR") or "",
+                    log=log, on_bytes=prog)
+                if not ok:
+                    raise RuntimeError(f"{cat['name']} 下载失败（详见日志）")
+                log(f"  · {cat['name']} 就绪")
             else:
                 mo.ensure_rec_model(cat["lang"], on_bytes=prog)
                 log(f"  · {cat['name']} 就绪")

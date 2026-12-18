@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+# v3.2 流水线镜像：webapp + 整页流水线（RT-DETR / DBNet / Qota / Manga-ft / SAM / LaMa）
+#
+# 从仓库根目录构建：
+#   docker build -f deploy/Dockerfile.v3 -t manga-club-webapp:v3 .
+# 启动（模型不打进镜像，挂卷；没模型也能起，界面会提示缺哪些）：
+#   docker compose -f deploy/docker-compose.v3.yml up -d --build
+#
+# 和 deploy/Dockerfile（CPU 轻量镜像）的区别只有一个：多装了 requirements-v3.txt
+# （onnxruntime / opencv-headless / torch / transformers / segment-anything）。
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+# 排版用中文字体；opencv-headless 运行时需要 libglib
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY deploy/requirements-webapp.txt deploy/requirements-v3.txt ./
+RUN pip install --no-cache-dir -r requirements-webapp.txt -r requirements-v3.txt
+
+COPY src/*.py ./
+COPY src/webui.html src/reader.html ./
+
+ENV MANGA_OUT=/data/outputs \
+    MANGA_OCR_URL=http://ocr:8000 \
+    MANGA_OCR_ENGINE=v3 \
+    MANGA_V3_MODEL_DIR=/models/v3 \
+    MANGA_BASE=https://manga18fx.com
+
+RUN mkdir -p /data/outputs /models/v3
+VOLUME ["/data/outputs", "/models/v3"]
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c 'import os,urllib.request;t=os.environ.get("MANGA_TOKEN","");urllib.request.urlopen("http://127.0.0.1:8080/api/health?t="+t,timeout=3)' || exit 1
+
+CMD ["python", "webapp.py", "--host", "0.0.0.0", "--port", "8080"]

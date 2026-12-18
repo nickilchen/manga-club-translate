@@ -1880,7 +1880,8 @@ def _load_translate():
 
 def _add_translate_args(p: argparse.ArgumentParser) -> None:
     """translate 子命令与 download --translate 共用的参数。"""
-    p.add_argument("--engine", choices=("vision", "ocr", "paddle", "ppocr", "umi", "local"),
+    p.add_argument("--engine", choices=("vision", "ocr", "paddle", "ppocr", "umi", "local",
+                                        "v3"),
                    default=None,
                    help="识别引擎：vision 视觉大模型（默认，要 API Key，按图计费）"
                         "/ ocr 本机识别 + 免费翻译接口（零成本，不用 Key，完全离线）"
@@ -1888,7 +1889,8 @@ def _add_translate_args(p: argparse.ArgumentParser) -> None:
                         "/ ppocr PP-OCRv6 在线识别 + 免费翻译（零成本，要 token；行级框，"
                         "比 paddle 覆盖更全）"
                         "/ umi Umi-OCR 本机识别 + 免费翻译（零成本，不用 token，"
-                        "但要先启动 Umi-OCR 那个程序；多语种库最全）")
+                        "但要先启动 Umi-OCR 那个程序；多语种库最全）"
+                        "/ v3 v3.2 整页流水线（RT-DETR + 双 OCR + SAM/LaMa 字形擦除）")
     p.add_argument("--mode", choices=("overlay", "text", "json", "all"), default=None,
                    help="输出形式：overlay 嵌字回图（默认）/ text 纯译文脚本 / json / all")
     p.add_argument("--style", choices=("auto", "bubble", "box"), default="auto",
@@ -2017,6 +2019,19 @@ def _add_translate_args(p: argparse.ArgumentParser) -> None:
     m.add_argument("--list-mt", action="store_true", help="列出免费翻译接口后退出")
     m.add_argument("--probe-mt", action="store_true", help="逐个试一遍免费接口，看哪个能用后退出")
 
+    # ---- v3.2 流水线（--engine v3 时生效）----
+    v3g = p.add_argument_group("v3.2 流水线（--engine v3）")
+    v3g.add_argument("--v3-model-dir", default=None,
+                     help="v3 模型目录（默认 MANGA_V3_MODEL_DIR 或 src/models/v3）")
+    v3g.add_argument("--v3-render", default=None, choices=("v3", "self"),
+                     help="v3=流水线字形级擦除+排版（默认）；self=用本项目渲染器")
+    v3g.add_argument("--v3-translate", default=None,
+                     choices=("auto", "llm", "localmt", "free", "tri"),
+                     help="v3 翻译后端：auto 有 LLM 用 LLM 否则本机 NLLB；tri=Tri-1.8B")
+    v3g.add_argument("--no-v3-sam", action="store_true", help="关闭 SAM 字形分割")
+    v3g.add_argument("--no-v3-lama", action="store_true", help="关闭 LaMa 背景修复")
+    v3g.add_argument("--no-v3-ft", action="store_true", help="关闭 Manga-ft 拟声词识别")
+
 
 def _translate_ctx(args, cfg: dict, log):
     """准备翻译上下文：接口配置 + 客户端 + 字体。返回 (模块, 配置, 客户端, 选项, 字体)。
@@ -2053,9 +2068,9 @@ def _translate_ctx(args, cfg: dict, log):
 
     engine = ((getattr(args, "engine", None) or cfg.get("translate_engine") or "vision")
               .strip().lower())
-    if engine not in ("vision", "ocr", "paddle", "ppocr", "umi", "local"):
+    if engine not in ("vision", "ocr", "paddle", "ppocr", "umi", "local", "v3"):
         raise SystemExit(f"不认识的引擎：{engine}"
-                         f"（可选 vision / ocr / paddle / ppocr / umi / local）")
+                         f"（可选 vision / ocr / paddle / ppocr / umi / local / v3）")
 
     # --probe-paddle：试一次在线识别就退出，省得整章跑一半才发现 token 不对
     if getattr(args, "probe_paddle", False):
@@ -2256,7 +2271,8 @@ def _translate_ctx(args, cfg: dict, log):
         # 下次跑就退回默认地址/模型。只写在命令行显式给过的项上（None 不覆盖）。
         for _k in ("paddle_token", "paddle_model", "paddle_base", "ppocr_model",
                    "umi_url", "umi_lang", "umi_options", "umi_slice_h",
-                   "local_url", "local_render"):
+                   "local_url", "local_render",
+                   "v3_model_dir", "v3_render", "v3_translate"):
             _v = getattr(args, _k, None)
             if _v not in (None, ""):
                 cfg[_k] = _v
@@ -2337,6 +2353,13 @@ def _translate_ctx(args, cfg: dict, log):
         mt_probe=not getattr(args, "no_mt_probe", False),
         mt_lingva_instance=_pick("lingva_instance", "") or "",
         mt_libre_instance=_pick("libre_instance", "") or "",
+        # v3.2 流水线（--engine v3）
+        v3_model_dir=_pick("v3_model_dir", "") or "",
+        v3_render=_pick("v3_render", "v3") or "v3",
+        v3_translate=_pick("v3_translate", "auto") or "auto",
+        v3_sam=not getattr(args, "no_v3_sam", False),
+        v3_lama=not getattr(args, "no_v3_lama", False),
+        v3_ft=not getattr(args, "no_v3_ft", False),
     )
 
     fonts = None
