@@ -2431,6 +2431,22 @@ class Translator:
             if self._mt is not None:
                 return self._mt
             kind = (force or opt.engine or "").lower()
+            # v3 的兜底/常规识别路径（非韩文页、缺模型时退回 RapidOCR 等）也要用
+            # v3_translate 选定的翻译后端，不能掉进免费接口链
+            if kind in ("v3", "v3.2", "v32", "pipeline3"):
+                kind = self._v3_translate_backend(opt)
+                if kind == "tri":
+                    import manga_v3
+                    tri_dir = str(Path(opt.v3_model_dir) / "tri18b") if opt.v3_model_dir else ""
+                    tri = manga_v3.TriTranslator(tri_dir, glossary=opt.llm_glossary or "",
+                                                 log=self.log)
+                    if not (tri.dir / "config.json").is_file():
+                        raise TranslateError(
+                            f"v3 翻译后端选了 Tri-1.8B，但模型不在 {tri.dir}。\n"
+                            "  要么运行 python3 src/manga_v3.py download tri，"
+                            "要么把翻译后端改成 auto / llm / localmt / free")
+                    self._mt = tri
+                    return tri
             # localmt：识别与翻译都在本机，不连任何在线翻译接口
             if kind == "localmt":
                 try:
@@ -2574,6 +2590,20 @@ class Translator:
 
         if not items:
             return "ko", [], 1
+
+        # v3 的 OCR 是韩文专用（Qota / Manga-ft）：整页几乎认不出韩文（或只有零星
+        # 韩文拟声词、正文全是英/西语）时，交给常规多语种引擎识别，翻译仍按
+        # v3_translate 走，别把整页白白漏掉。本站源图常是英文译本 + 韩文拟声词。
+        try:
+            import manga_v3 as _v3m
+            valid = sum(1 for it in items if _v3m.valid_korean(str(it.get("ko") or "")))
+        except Exception:  # noqa: BLE001
+            valid = len(items)
+        if opt.engine_fallback and (valid == 0
+                                    or (len(items) >= 4 and valid < 0.35 * len(items))):
+            self.log(f"  · {path.name}：v3 识别韩文占比过低（{valid}/{len(items)}），"
+                     f"本页改用常规引擎")
+            return self._ask_page_fallback(path, opt)
 
         backend = self._v3_translate_backend(opt)
         try:

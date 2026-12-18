@@ -791,6 +791,7 @@ class V3Options:
     font_path: str = ""
     translate_sfx: bool = True
     glossary: str = ""
+    out_2x: bool = False            # 成品保留 2x（默认缩回原图尺寸，与站点其它引擎一致）
 
 
 class V3Engine:
@@ -919,9 +920,19 @@ class V3Engine:
             if self._ft_read is not None:
                 return self._ft_read
             try:
+                # 关掉 transformers 的进度条与告警：from_pretrained 会往 stdout 打
+                # 600 多行「Loading weights」，站点日志里会刷屏（一次就上百 KB）
+                os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+                os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
                 import torch
                 from PIL import Image
                 from transformers import AutoModelForImageTextToText, AutoProcessor
+                try:
+                    from transformers.utils import logging as hf_log
+                    hf_log.set_verbosity_error()
+                    hf_log.disable_progress_bar()
+                except Exception:  # noqa: BLE001
+                    pass
                 d = str(self.dir / FT_REL)
                 model = AutoModelForImageTextToText.from_pretrained(
                     d, dtype=torch.bfloat16, attn_implementation="sdpa").eval()
@@ -1297,8 +1308,16 @@ class V3Engine:
         img = imread_any(src)
         clean = self.erase_image(img, items)
         pil = self.typeset_image(clean, items)
+        # 擦除/排版都在 2x 图上做（精度），默认缩回原图尺寸再落盘：
+        # 与站点其它引擎输出同尺寸，阅读器切换原文/译文不跳变，长条页也不会
+        # 触发 WebP 的 16383 像素边长上限（2x 后 9600px 页会变成 19200px）。
+        if not self.opt.out_2x and pil.size != (img.shape[1], img.shape[0]):
+            from PIL import Image
+            pil = pil.resize((img.shape[1], img.shape[0]), Image.LANCZOS)
         if dst.suffix.lower() in (".jpg", ".jpeg"):
             pil.save(dst, quality=95, subsampling=0)
+        elif dst.suffix.lower() == ".webp":
+            pil.save(dst, quality=92, method=4)
         else:
             pil.save(dst)
         return dst

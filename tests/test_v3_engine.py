@@ -500,3 +500,72 @@ def test_webui_exposes_v3_controls():
                "v3Hint"):
         assert f'id="{el}"' in html, f"webui.html 缺 #{el}"
     assert "v3_translate:" in html and "v3_render:" in html
+
+
+def test_render_page_keeps_source_size_and_long_webp(tmp_path):
+    """成品默认缩回原图尺寸：长条页 2x 后超 WebP 16383 上限也不会保存失败。"""
+    from PIL import Image
+    import manga_v3
+
+    src = tmp_path / "long.webp"
+    Image.new("RGB", (64, 9000), "white").save(src, quality=90)
+    eng = manga_v3.V3Engine(manga_v3.V3Options(
+        use_sam=False, use_lama=False, use_ft=False), log=lambda m: None)
+    dst = tmp_path / "out.webp"
+    eng.render_page(src, [], dst)
+    assert Image.open(dst).size == (64, 9000)
+
+    # out_2x 打开时保留 2x 精度（短页可正常存 webp）
+    src2 = tmp_path / "short.webp"
+    Image.new("RGB", (40, 30), "white").save(src2)
+    eng2 = manga_v3.V3Engine(manga_v3.V3Options(
+        use_sam=False, use_lama=False, use_ft=False, out_2x=True),
+        log=lambda m: None)
+    dst2 = tmp_path / "out2.webp"
+    eng2.render_page(src2, [], dst2)
+    assert Image.open(dst2).size == (80, 60)
+
+
+def test_ask_page_v3_falls_back_on_non_korean_page(monkeypatch, tmp_path):
+    """v3 的 OCR 只认韩文：整页没谚文时自动交给常规多语种引擎。"""
+    p = tmp_path / "001.png"
+    p.write_bytes(b"fake")
+    items = [{"box": [10, 10, 200, 50], "cls": "text_bubble", "score": 0.9,
+              "ko": "I BECAME AN ORPHAN", "src": "qota"}]
+    t = _make_translator(monkeypatch, items)
+    hit = {}
+
+    def fake_fallback(path, opt):
+        hit["called"] = path.name
+        return "en", [], 1
+
+    monkeypatch.setattr(t, "_ask_page_fallback", fake_fallback)
+    lang, blocks, _n = t._ask_page_v3(p, tr.TranslateOptions(engine="v3"))
+    assert hit.get("called") == "001.png" and lang == "en" and blocks == []
+
+
+def test_mt_engine_resolves_v3_translate_backend(monkeypatch):
+    """engine=v3 的常规兜底路径也要按 v3_translate 选翻译后端，而不是免费链。"""
+    t = tr.Translator(None, tr.ApiConfig())
+    seen = {}
+    monkeypatch.setattr(t, "_v3_translate_backend",
+                        lambda opt: seen.setdefault("called", True) and "free")
+    mt = t._mt_engine(tr.TranslateOptions(engine="v3"))
+    assert seen.get("called") and hasattr(mt, "translate")
+
+
+def test_ask_page_v3_falls_back_when_korean_ratio_too_low(monkeypatch, tmp_path):
+    """英文正文 + 零星韩文拟声词（本站常见源图）：整页交给常规引擎。"""
+    p = tmp_path / "002.webp"
+    p.write_bytes(b"fake")
+    items = [{"box": [10, i * 40, 200, i * 40 + 30], "cls": "text_bubble",
+              "score": 0.9, "ko": "HELLO THERE FRIEND", "src": "qota"}
+             for i in range(4)]
+    items.append({"box": [10, 300, 120, 340], "cls": "text_free", "score": 0.9,
+                  "ko": "달그락 달그락", "src": "qota"})
+    t = _make_translator(monkeypatch, items)
+    hit = {}
+    monkeypatch.setattr(t, "_ask_page_fallback",
+                        lambda path, opt: hit.setdefault("x", 1) and ("en", [], 1))
+    lang, _blocks, _n = t._ask_page_v3(p, tr.TranslateOptions(engine="v3"))
+    assert hit.get("x") == 1 and lang == "en"
