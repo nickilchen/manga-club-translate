@@ -109,6 +109,22 @@ def _from_pretrained_compat(loader, model_dir: str, *, dtype, **kwargs):
         raise last
 
 
+def _jinja2_version() -> tuple:
+    """当前安装的 jinja2 版本（只取数字段）；没装/读不到返回空元组。"""
+    try:
+        import importlib.metadata as _md
+        raw = _md.version("jinja2")
+    except Exception:  # noqa: BLE001
+        return ()
+    nums = []
+    for part in raw.split(".")[:3]:
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        nums.append(int(digits))
+    return tuple(nums)
+
+
 def _check_manga_ft_runtime() -> None:
     """Manga-ft v1.1 使用 transformers 原生 PaddleOCR-VL（config 由 5.26 生成）。"""
     ver = _transformers_version()
@@ -117,6 +133,14 @@ def _check_manga_ft_runtime() -> None:
         raise RuntimeError(
             f"当前 transformers {s} 不支持 Manga-ft v1.1（需要 >=5.26.0，"
             f"原生 PaddleOCR-VL 架构；旧版缺 configuration_paddleocr_vl.py）")
+    # transformers 5.26 的 apply_chat_template 需要 jinja2>=3.1.6；
+    # 基础镜像里若是旧版（3.1.5），每页都会 ImportError 退回 RapidOCR。
+    jv = _jinja2_version()
+    if jv and jv < (3, 1, 6):
+        s = ".".join(str(x) for x in jv)
+        raise RuntimeError(
+            f"当前 jinja2 {s} 过旧，Manga-ft v1.1 聊天模板需要 >=3.1.6"
+            f"（pip install -U 'jinja2>=3.1.6'）")
 
 
 # --------------------------------------------------------------------------
@@ -1134,7 +1158,9 @@ class V3Engine:
                         src = "manga-ft"
                 else:
                     txt = self._qota_rec(c1).strip()
-                    if hangul_n(txt) < 2 and d.get("low"):
+                    # 与参考流水线一致：高置信框回退 Qota 也要求至少 2 个韩文音节，
+                    # 否则是插画噪声/英文标签，保留会变成误翻的假文本
+                    if hangul_n(txt) < 2:
                         continue
                 if txt:
                     items.append({"box": list(d["box"]), "cls": d["cls_name"],
@@ -1189,7 +1215,8 @@ class V3Engine:
 
     # -- 翻译（阶段 4：门控 + 词典 + 过滤 + 批量翻译）--------------------
     def translate_items(self, items: Sequence[Dict], translate_fn,
-                        src: str = "ko", translate_sfx: Optional[bool] = None
+                        src: str = "ko", translate_sfx: Optional[bool] = None,
+                        retry_fn: Optional[Callable] = None
                         ) -> Tuple[List[Dict], List[Dict]]:
         """把同一检测框的多行合并成一句，过门控后批量翻译。
 
@@ -1233,10 +1260,12 @@ class V3Engine:
             for i, p in enumerate(need):
                 raw = zs[i] if i < len(zs) else ""
                 p["zh"] = clean_translation(str(raw or "").strip(), p["ko"], p["cls"])
-        # 过滤未通过的单独重试一次（模型对单条更聚焦；免费链/NLLB 也只是多一次调用）
+        # 过滤未通过的单独重试一次：原方案用简化 prompt 重试（Tri 对长 system/术语表
+        # 偶尔会复述指令）；其它后端没有简化入口就原样重发一次。
         for p in [p for p in need if not p["zh"]]:
+            fn = retry_fn or translate_fn
             try:
-                z = translate_fn([p["ko"]], src)
+                z = fn([p["ko"]], src)
                 raw = list(z)[0] if z else ""
             except Exception:  # noqa: BLE001
                 raw = ""
@@ -1291,9 +1320,10 @@ class V3Engine:
                     m = (_stroke_mask(img, box) if n_hangul >= 8
                          else _ink_mask(big, box, pad=8, k=11))
                 if not m.any():
+                    # 极端兜底：mask 全空时整框外扩 3px@2x 填充，避免漏擦原文
                     m = np.zeros((H * 2, W * 2), np.uint8)
-                    cv2.rectangle(m, (box[0] * 2 - 6, box[1] * 2 - 6),
-                                  (box[2] * 2 + 6, box[3] * 2 + 6), 255, -1)
+                    cv2.rectangle(m, (box[0] * 2 - 3, box[1] * 2 - 3),
+                                  (box[2] * 2 + 3, box[3] * 2 + 3), 255, -1)
                 if lama is not None:
                     try:
                         result = _lama_cc(result, m, lama)
@@ -1307,8 +1337,8 @@ class V3Engine:
                 m = _ink_mask(big, box)
                 if not m.any():
                     m = np.zeros((H * 2, W * 2), np.uint8)
-                    cv2.rectangle(m, (box[0] * 2 - 6, box[1] * 2 - 6),
-                                  (box[2] * 2 + 6, box[3] * 2 + 6), 255, -1)
+                    cv2.rectangle(m, (box[0] * 2 - 3, box[1] * 2 - 3),
+                                  (box[2] * 2 + 3, box[3] * 2 + 3), 255, -1)
                 result = cv2.inpaint(result, m, 7, cv2.INPAINT_TELEA)
         return result
 
@@ -1398,11 +1428,19 @@ class TriTranslator:
     def __init__(self, model_dir: str = "", glossary: str = "",
                  log: Optional[Callable[[str], None]] = None) -> None:
         self.dir = Path(model_dir) if model_dir else (resolve_model_dir() / TRI_REL)
-        self.glossary = glossary or self.GLOSS
+        # 新方案要求固定术语表行始终前置（稳定称呼/语气）；用户自定义术语只能追加
+        extra = (glossary or "").strip()
+        if not extra:
+            self.glossary = self.GLOSS
+        elif self.GLOSS in extra:
+            self.glossary = extra
+        else:
+            self.glossary = self.GLOSS + " " + extra
         self.log = log or (lambda m: None)
         self._tok = None
         self._model = None
         self._lock = threading.RLock()
+        self._gen_lock = threading.RLock()   # 页面并发时串行生成：CPU 推理 & 会话安全
 
     def _load(self) -> None:
         if self._model is not None:
@@ -1437,23 +1475,40 @@ class TriTranslator:
                 device_map="cpu").eval()
             self.log(f"v3 翻译：Tri-1.8B 已加载（{self.dir}）")
 
-    def translate(self, texts: Sequence[str], src: str = "ko") -> List[str]:
-        if not texts:
-            return []
-        self._load()
+    def _generate(self, msgs: List[Dict]) -> str:
         import torch
-        out: List[str] = []
-        for text in texts:
-            msgs = [{"role": "system", "content": self.SYS},
-                    {"role": "user",
-                     "content": f"{self.glossary}\nTranslate Korean into Chinese:\n{text} <zh>"}]
+        with self._gen_lock:
             inp = self._tok.apply_chat_template(
                 msgs, return_tensors="pt", add_generation_prompt=True,
                 return_dict=True)["input_ids"]
             with torch.no_grad():
                 o = self._model.generate(inp, max_new_tokens=96, do_sample=False,
                                          pad_token_id=self._tok.eos_token_id)
-            out.append(self._tok.decode(o[0][len(inp[0]):], skip_special_tokens=True).strip())
+            return self._tok.decode(o[0][len(inp[0]):], skip_special_tokens=True).strip()
+
+    def translate(self, texts: Sequence[str], src: str = "ko") -> List[str]:
+        """参考方案 stage4 的完整 prompt（system + 术语表 + 原文）。"""
+        if not texts:
+            return []
+        self._load()
+        out: List[str] = []
+        for text in texts:
+            msgs = [{"role": "system", "content": self.SYS},
+                    {"role": "user",
+                     "content": f"{self.glossary}\nTranslate Korean into Chinese:\n{text} <zh>"}]
+            out.append(self._generate(msgs))
+        return out
+
+    def translate_simple(self, texts: Sequence[str], src: str = "ko") -> List[str]:
+        """首次译文被过滤时的简化 prompt 重试（与参考方案 `tr(simple=True)` 一致）。"""
+        if not texts:
+            return []
+        self._load()
+        out: List[str] = []
+        for text in texts:
+            msgs = [{"role": "user",
+                     "content": f"Translate Korean to Chinese. Only output the translation:\n{text} <zh>"}]
+            out.append(self._generate(msgs))
         return out
 
     def flush(self) -> None:

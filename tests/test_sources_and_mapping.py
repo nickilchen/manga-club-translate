@@ -340,3 +340,94 @@ def test_webui_aligns_both_cards_bottom():
     assert "align-items:stretch" in html
     assert ".wrap > .card:first-child .browsebar{margin-top:auto}" in html
     assert "未通过访问校验" not in html, "失败提示不应硬编码 403，应展示实际错误原因"
+
+
+# --------------------------------------------------------------------------
+# 6. 站内杂图过滤（manga18fx 的 1-205.jpg / 2-96205.jpg 页码令牌、非图片链接、旧缓存清理）
+# --------------------------------------------------------------------------
+def test_fx_page_number_with_long_token_and_junk_filtered():
+    page = "https://manga18fx.com/manga/secret-class-raw/chapter-325"
+    content = []
+    for i in range(1, 84):
+        token = "205" if i == 1 else ("206" if i == 83 else f"9620{5 + (i - 1) // 39}")
+        content.append(f"https://img01.manga18fx.com/online/1079/325/{i}-{token}.jpg")
+    junk = [
+        "https://manga18fx.com/manga/secret-class-raw/chapter-325",
+        "https://manga18fx.com/",
+        "https://manga18fx.com/manga-genre/romance",
+        "https://manga18fx.com/manga/secret-class-raw/chapter-324-5",
+        "https://manga18fx.com/images/manga18fx.png",
+        "https://manga18fx.com/images/favicon-160x160.jpg",
+        "https://manga18fx.com/images/user-1.png",
+        "https://manga18fx.com/webtoon/secret-class-raw-1079.jpg",
+        "https://manga18fx.com/webtoon/weak-point-rawm.jpg",
+        "https://manga18fx.com/manga/weak-point-raw",
+    ]
+    # 真实页面顺序：导航/素材在前，正文在中间，相关推荐/尾部素材在后
+    candidates = junk[:5] + content + junk[5:]
+    scored = core._score_candidates(candidates, "https://manga18fx.com", "https://cdn.manga18fx.com")
+    assert not any("manga-genre" in u or u.endswith("/chapter-325") for u in scored)
+    assert not any("/favicon" in u or "user-1" in u for u in scored)
+    picked = core.select_page_images(scored, page)
+    assert picked == content, f"应只保留 83 页正文，实际 {len(picked)}"
+    assert core._seq_num("2-96205.jpg") == 2 and core._seq_num("83-206.jpg") == 83
+
+
+def test_select_page_images_never_falls_back_to_all_junk():
+    page = "https://manga18fx.com/manga/demo/chapter-12"
+    # 多个目录都无连续编号：不能原样返回全部（那会把站点导航/素材当正文）
+    junk = [
+        "https://manga18fx.com/images/logo.png",
+        "https://manga18fx.com/images/favicon.ico.jpg",
+        "https://manga18fx.com/manga/other/chapter-1/a.jpg",
+        "https://manga18fx.com/manga/other/chapter-2/b.jpg",
+    ]
+    assert core.select_page_images(junk, page) == []
+    # 单目录随机文件名仍保留（不误伤随机命名 CDN）
+    plain = [f"https://cdn.manga18fx.com/manga/demo/chapter-12/{h}.jpg"
+             for h in ("a1b2c3", "d4e5f6", "g7h8i9")]
+    assert core.select_page_images(plain, page) == plain
+
+
+def test_download_cleans_stale_wrong_cache_when_page_list_changes(tmp_path):
+    png = PNG
+    page = "https://manga18fx.com/manga/secret-class-raw/chapter-325"
+
+    class FakeClient:
+        def get_image(self, url, referer="", alt_urls=()):
+            return png
+
+    class FakeScraper:
+        base = "https://manga18fx.com"
+        client = FakeClient()
+
+        def chapter_images(self, url, dump_dir=None, always_dump=False):
+            return [f"https://img01.manga18fx.com/online/1079/325/{i}-96205.jpg" for i in (1, 2)], "HTML"
+
+        def image_alternates(self, url, page_url=""):
+            return []
+
+    manga = core.MangaInfo(title="Secret Class Raw", url="https://manga18fx.com/manga/secret-class-raw",
+                           slug="secret-class-raw", cover="")
+    chapter = core.Chapter(325, "Chapter 325", page, "chapter-325")
+    folder = tmp_path / "Secret Class Raw" / "Chapter 325"
+    folder.mkdir(parents=True)
+    for i in range(1, 6):
+        (folder / f"{i:03d}.jpg").write_bytes(PNG)
+    core.write_json_file(folder / core.SOURCE_META_NAME,
+                         {"url": page, "pages_total": 5})
+    zh = folder / "_zh"
+    zh.mkdir()
+    (zh / "001.jpg").write_bytes(PNG)
+    (zh / "译文.txt").write_text("旧译文", encoding="utf-8")
+
+    dl = core.Downloader(FakeScraper(), tmp_path / "out", jobs=1,
+                         log=lambda _m: None)
+    dl.out_root = tmp_path
+    res = dl.download_chapter(manga, chapter)
+    assert res.ok == 2 and not res.error
+    rels = sorted(p.name for p in folder.iterdir() if p.is_file() and p.suffix in (".jpg", ".png"))
+    assert rels == ["001.png", "002.png"], rels
+    assert list(zh.iterdir()) == [], "旧译文/错图产物应被清理"
+    meta = core.read_json_file(folder / core.SOURCE_META_NAME)
+    assert meta["pages_total"] == 2

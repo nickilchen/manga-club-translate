@@ -870,13 +870,13 @@
         <div class="field wide v3opt" style="display:none">
           <label>v3 翻译后端</label>
           <select id="optV3Translate" onchange="onEngineChange()">
-            <option value="auto" selected>自动（有 LLM 用 LLM，否则本机 NLLB）</option>
+            <option value="auto" selected>自动（LLM → Tri-1.8B → 离线 NLLB）</option>
             <option value="llm">大模型（用上面「大模型」栏的配置）</option>
             <option value="localmt">本机 NLLB（完整离线）</option>
             <option value="free">在线免费接口链</option>
-            <option value="tri">本机 Tri-1.8B（需单独下载 7 GB）</option>
+            <option value="tri">本机 Tri-1.8B（参考方案原模型，推荐）</option>
           </select>
-          <div class="hint" id="v3Hint">v3.2 流水线：RT-DETR 检测 + DBNet 行分割 + Qota / Manga-ft 双 OCR + SAM/LaMa 字形级擦除 + Noto 排版。</div>
+          <div class="hint" id="v3Hint">v3.2 流水线：RT-DETR 检测 + DBNet 行分割 + Qota / Manga-ft 双 OCR + SAM/LaMa 字形级擦除 + Noto 排版。自动翻译优先用已配置的 LLM；未配 LLM 时若本机有 Tri-1.8B 模型则用原方案 Tri（准确率高、CPU 较慢），否则回落离线 NLLB。</div>
         </div>
         <div class="field v3opt" style="display:none">
           <label>v3 出图方式</label>

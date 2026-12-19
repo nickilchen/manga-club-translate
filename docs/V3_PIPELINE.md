@@ -29,7 +29,7 @@
 | `ft` | `manga_ft/` | 1.6 GB | 气泡外拟声词 / 艺术字 OCR（PaddleOCR-VL 微调） | 回退 Qota |
 | `sam` | `sam_vit_b.pth` | 375 MB | 字形级分割 SAM ViT-B | 回退笔画/墨迹 mask |
 | `lama` | `lama_fp32.onnx` | 208 MB | 背景修复 LaMa ONNX | 回退 OpenCV TELEA |
-| `tri` | `tri18b/` | 7.2 GB | 方案自带的 Tri-1.8B 翻译模型（韩→中） | 想完全复刻原方案质量时用；否则站点 LLM / NLLB / 免费链即可 |
+| `tri` | `tri18b/` | 7.2 GB | 方案自带的 Tri-1.8B 翻译模型（韩→中） | **建议下载**：`auto` 在未配置 LLM 时会优先用它，译文质量与原方案一致；缺了才回落 NLLB / 免费链（CPU 较慢） |
 
 下载方式（三选一，都会走 hf-mirror 镜像回退与断点续传）：
 
@@ -58,7 +58,7 @@ pip install -r deploy/requirements-webapp.txt -r deploy/requirements-v3.txt
 
 `requirements-v3.txt` 主要多出：`onnxruntime`、`opencv-python-headless`、
 `segment-anything`、`torch`、`transformers`、`accelerate`、`safetensors`。
-Manga-ft v1.1 使用 **transformers 5.26 原生 PaddleOCR-VL**（模型仓库不带自定义
+Manga-ft v1.1 使用 **transformers 5.26 原生 PaddleOCR-VL**（同时要求 **jinja2>=3.1.6**）；模型仓库不带自定义
 `.py`，不要传 `trust_remote_code`），需要 `transformers>=5.26` / `torch>=2.6`；
 旧版 transformers 会给出明确的版本不足提示并自动回退 Qota。
 其中 `accelerate` 是 Tri-1.8B 用 `device_map="cpu"` 低内存加载所必需；分词器没带
@@ -72,7 +72,7 @@ Manga-ft v1.1 使用 **transformers 5.26 原生 PaddleOCR-VL**（模型仓库不
 
 设置 → 识别引擎选 **「v3.2 流水线（RT-DETR + 双 OCR + SAM 字形擦除）」**，会多出：
 
-- **v3 翻译后端**：`auto`（有可用 LLM 用 LLM，否则本机 NLLB，最后免费链）/
+- **v3 翻译后端**：`auto`（有可用 LLM 用 LLM；否则本机有 Tri-1.8B 模型时优先 Tri（参考方案原模型）；再否则本机 NLLB，最后免费链）/
   `llm` / `localmt` / `free` / `tri`
 - **v3 出图方式**：`v3`（流水线字形级擦除 + 排版，默认）/ `self`（只用 v3 识别，渲染走本项目）
 - **v3 增强模型**：SAM / LaMa / Manga-ft 三个开关（缺模型自动降级）

@@ -78,9 +78,10 @@ EXT_ALT = "|".join(IMG_EXT)
 
 # 站点周边素材（封面、国旗、logo、表情、广告位……）一律不算漫画页
 JUNK_RE = re.compile(
-    r"(?:/cover/|cover_thumb|/flag/|new\.gif|/logo|logo\.|/avatar|/emoji/|/icon"
-    r"|/ads?/|/advert|/banner|/theme/|/static/|/assets/|/css/|/js/"
-    r"|spacer\.|blank\.|loading\.|placeholder|pixel\.|/track|/count)",
+    r"(?:/covers?/|cover_thumb|/flag/|new\.gif|/logos?|logo\.|/avatars?/|/users?/|/user-\d+"
+    r"|/emoji/|/icons?/|/favicon|/ads?/|/advert|/banners?/|/promo/|/sponsor"
+    r"|/theme/|/static/|/assets/|/css/|/js/|/thumbs?/|/thumbnails?/"
+    r"|spacer\.|blank\.|loading\.|ajax-loader|placeholder|pixel\.|/track|/count)",
     re.I,
 )
 
@@ -106,6 +107,24 @@ def write_json_file(path: Path, obj: dict) -> None:
         tmp.replace(p)
     except OSError:
         pass
+
+
+def clear_chapter_cache(folder: Path) -> None:
+    """清掉一章已下载的散图与 _zh 产物（换源/页清单变化/去杂图后重下用）。"""
+    try:
+        for p in list(folder.iterdir()):
+            if p.is_file() and (p.suffix.lower().lstrip(".") in IMG_EXT or p.suffix == ".part"):
+                p.unlink()
+    except OSError:
+        pass
+    zh = folder / "_zh"
+    if zh.is_dir():
+        try:
+            for p in zh.iterdir():
+                if p.is_file():
+                    p.unlink()
+        except OSError:
+            pass
 
 
 def chapter_folder_name(chapter: "Chapter") -> str:
@@ -560,22 +579,30 @@ def _source_host_set(base: str = "", cdn: str = "") -> set:
 
 
 def _score_image(url: str, base: str = "", cdn: str = "") -> int:
-    """给候选图片打分，用来筛掉站点素材。"""
+    """给候选图片打分，用来筛掉站点素材、导航链接和第三方图。
+
+    只有真的像图片地址才留：带图片扩展名，或路径是 images/uploads 这类图床接口。
+    否则站内导航（/manga-genre/romance、/manga/xxx）会因「同域名」被误当候选图。
+    """
     if not url:
         return -99
     if JUNK_RE.search(url):
         return -50
-    score = 0
-    if re.search(r"\.(" + EXT_ALT + r")(?:[?#]|$)", url, re.I):
-        score += 2
+    has_ext = bool(re.search(r"\.(" + EXT_ALT + r")(?:[?#]|$)", url, re.I))
+    image_ish = has_ext or bool(re.search(
+        r"/(?:images?|img|uploads?|photos?|files?|media)(?:/|$|\?)|"
+        r"/(?:api|ajax)/[^\s]*(?:image|img|photo|picture)", url, re.I))
+    if not image_ish:
+        return -30                          # 页面/导航/接口地址，不是图片
+    score = 3 if has_ext else 1
     h = host_of(url)
     hosts = _source_host_set(base, cdn)
     if any(h == x or h.endswith("." + x) for x in hosts):
-        score += 4                           # 当前源站 / 已知 CDN 域（兼容自定义镜像）
+        score += 2                           # 当前源站 / 已知 CDN 域（兼容自定义镜像）
     elif h:
-        score -= 2                           # 第三方域名（统计、广告）
+        score -= 4                           # 第三方域名（统计、广告）
     if re.search(r"/(?:chapter|chap|ch|chapters|page|scan|view|comic)s?/", url, re.I):
-        score += 2
+        score += 1
     if re.search(r"/\d{1,4}\.\w{3,4}(?:[?#]|$)", url):
         score += 1
     return score
@@ -697,7 +724,8 @@ def decode_base64_images(html: str, page_url: str = "") -> List[str]:
     return out
 
 
-_SEQ_RE = re.compile(r"^0*([0-9]{1,4})(?:[._-][0-9]{1,3})?(?:\.[A-Za-z0-9]{2,5})?$")
+# 页码 + 可选分隔后缀（1-205.jpg、2-96205.jpg：后缀是站点令牌/时间戳，长度不固定）
+_SEQ_RE = re.compile(r"^0*([0-9]{1,4})(?:[._-][0-9]{1,8})?(?:\.[A-Za-z0-9]{2,5})?$")
 
 
 def _dir_key(u: str) -> Tuple[str, str]:
@@ -753,7 +781,9 @@ def _page_tokens(page_url: str) -> set:
     last = path.rsplit("/", 1)[-1]
     if len(last) >= 3:
         toks.add(last)
-    return toks
+    # 通用路由段（/manhwa/、/manga/、/chapter/）不能用来认目录，否则站内任意
+    # /manga/xxx/ 或域名里的 manga18 都会误命中
+    return toks - {"manga", "manhwa", "comic", "comics", "chapter", "chapters", "chap", "read", "online"}
 
 
 def _matches_page(dir_str: str, tokens: set) -> int:
@@ -856,54 +886,84 @@ def _canonical_url(html: str, page_url: str) -> str:
     return ""
 
 
+def _settle_group(items: Sequence[Tuple[int, str, Optional[int]]]) -> List[str]:
+    """把一组候选取成有序图片列表：有编号就只保留编号图片并按页码排序。"""
+    numbered = [it for it in items if it[2] is not None]
+    if len({it[2] for it in numbered}) >= 2:
+        use = numbered
+    else:
+        use = list(items)
+    use.sort(key=lambda it: (it[2] if it[2] is not None else 10 ** 9, it[0]))
+    return [u for _pos, u, _n in use]
+
+
 def select_page_images(urls: Sequence[str], page_url: str = "") -> List[str]:
-    """从候选里挑出真正的漫画内页。
+    """从候选里挑出真正的漫画内页，杂项宁缺毋滥。
 
-    为什么需要这一步：阅读页上除了正文内页，往往还挂着「相关漫画」的缩略图、
-    侧栏推荐、广告位等等，粗筛挡不住（它们同样挂在本站 CDN 上）。
-    它们的分布特征很不一样：
-      · 一章的内页 —— 集中在同一个目录，文件名是连续的 001、002、003…
-                      而且目录名和当前章节地址对得上（同一本漫画 slug + 章节号）
-      · 站点素材   —— 散落在几十个各不相同的目录里，每组只有一两张
-    所以按目录分组，优先取「目录和当前章节地址最对得上、且编号连续」的那一组。
-    都对不上时退回纯编号判断，仍不符合就原样返回（不误切）。
+    正文内页特征：同一目录下文件名按页码连续（001、002… 或 1-205、2-96205…），
+    且目录通常能和章节地址对上（slug / 话号）。站点素材（logo、favicon、封面、
+    相关推荐缩略图、头像、广告图）散落在别的目录甚至别的域名。
 
-    先剔除目录章节号与当前页明确冲突的候选（选 79 话却拿到 chapter-1 的图），
-    防止站点把推荐章节/旧数组混进页面时整章静默下错。
+    关键原则：**选不出可靠分组时不能原样返回全部候选** —— 那会把整页的站内
+    素材当正文下下来。单组且无法判断命名规律时才保留（兼容随机文件名 CDN），
+    多组且没有连续编号时只认与章节地址匹配的那一组，否则交给上层 AJAX/探测。
     """
     if page_url:
         urls = [u for u in urls if not chapter_url_mismatch(u, page_url)]
+    # 同一路径带不同查询串/参数只算一张（避免缩略图/大图各占一页）
+    seen, uniq = set(), []
+    for u in urls:
+        key = re.sub(r"[?#].*$", "", u)
+        if key not in seen:
+            seen.add(key)
+            uniq.append(u)
+    urls = uniq
     if not urls:
         return []
-    if len(urls) < 5:
-        return list(urls)
+
     groups = group_by_dir(urls)
-    if len(groups) <= 1:
-        return list(urls)
-
-    scored = [(s, k, items) for k, items in groups.items()
-              if (s := _group_score(items)) > 0]
-    if not scored:
-        return list(urls)
-
-    # 第一档：目录和当前章节地址对得上（证据很硬，页数少也认，短章节就靠这条路）
     tokens = _page_tokens(page_url)
-    if tokens:
-        matched = [(m, s, k, items) for s, k, items in scored
-                   if (m := _matches_page(k[0] + k[1], tokens)) > 0]
-        if matched:
-            # 命中的词越多越可信，其次比编号密度，最后比数量
-            matched.sort(key=lambda x: (-x[0], -x[1], -len(x[3])))
-            best = matched[0][3]
-            if _is_clean_run(best) and len(best) < len(urls):
-                return [u for _p, u, _n in sorted(best)]
+    scored = [(sc, k, items) for k, items in groups.items()
+              if (sc := _group_score(items)) > 0]
 
-    # 第二档：证据不足，保守一点 —— 要求这一组确实像一整章（至少 5 页且编号连续）
-    scored.sort(key=lambda x: (-x[0], -len(x[2])))
-    best = scored[0][2]
-    if len(best) >= 5 and _is_clean_run(best) and len(best) < len(urls):
-        return [u for _p, u, _n in sorted(best)]
-    return list(urls)
+    def _matches(k) -> int:
+        # 只看目录路径（不看域名，manga18fx 域名里就带 manga，会让所有站内图命中）
+        return _matches_page(k[1], tokens) if tokens else 0
+
+    def _dir_is_chapter(k) -> bool:
+        if _matches(k) > 0:
+            return True
+        # 兼容纯数字/令牌目录（fx: /online/1079/325/）
+        return _image_dir_chapter_num("https://x" + k[1] + "001.jpg") == chapter_number_from_url(page_url)
+
+    # 第一档：目录和章节地址对得上，且是一段编号图片 —— 最硬的证据
+    matched = [(m, _is_clean_run(items), sc, len(items), k, items)
+               for sc, k, items in scored if (m := _matches(k)) > 0]
+    if matched:
+        matched.sort(key=lambda x: (-x[0], -int(x[1]), -x[2], -x[3]))
+        best = _settle_group(matched[0][5])
+        if best:
+            return best
+
+    # 第二档：没有目录匹配时，只认「编号连续的完整一组」
+    if scored:
+        scored.sort(key=lambda x: (-x[0], -len(x[2])))
+        clean = [(sc, k, items) for sc, k, items in scored
+                 if _is_clean_run(items) and len({it[2] for it in items if it[2] is not None}) >= 2]
+        if clean:
+            return _settle_group(clean[0][2])
+
+    # 没有可识别的连续编号：只有目录能对上本章（slug/话号）才整组保留
+    # （兼容随机文件名 CDN，同时避免把 /images/logo 之类的单目录素材当正文）
+    if len(groups) == 1:
+        k, items = next(iter(groups.items()))
+        if _dir_is_chapter(k):
+            return _settle_group(items)
+        return []
+    hit = [items for k, items in groups.items() if _dir_is_chapter(k)]
+    if len(hit) == 1:
+        return _settle_group(hit[0])
+    return []
 
 
 def collect_image_candidates(html: str, page_url: str, base: str = "",
@@ -918,8 +978,10 @@ def collect_image_candidates(html: str, page_url: str, base: str = "",
     if len(b64) >= 2:
         return select_page_images(b64, page_url)
     if len(b64) == 1:
-        return [] if chapter_url_mismatch(b64[0], page_url) else b64
-
+        u = b64[0]
+        if chapter_url_mismatch(u, page_url):
+            return []
+        return [u]
     return select_page_images(
         _score_candidates(raw_candidates(html, page_url), base, cdn), page_url)
 
@@ -1665,24 +1727,28 @@ class Downloader:
         res.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
 
-        # 来源映射：同一话号若换了源/URL（旧数据可能下错内容），清掉旧图重下
+        # 来源映射：换源/URL、页清单变化（例如过滤掉站内杂图后页数变少）、或旧目录
+        # 里残留多余/错位图片时，必须清掉旧图重下，否则会继续复用之前存错的页。
         old_meta = read_json_file(folder / SOURCE_META_NAME)
-        if old_meta.get("url") and old_meta.get("url") != chapter.url and not self.overwrite:
-            self.log(f"  ! 第 {fmt_chapter_number(chapter.number)} 话来源地址已变，清理旧缓存重下")
-            for p in list(folder.iterdir()):
-                if p.is_file() and p.suffix.lower().lstrip(".") in IMG_EXT:
-                    try:
-                        p.unlink()
-                    except OSError:
-                        pass
-            zh_old = folder / "_zh"
-            if zh_old.is_dir():
-                for p in zh_old.iterdir():
-                    if p.is_file() and p.suffix.lower().lstrip(".") in IMG_EXT:
-                        try:
-                            p.unlink()
-                        except OSError:
-                            pass
+        reason = ""
+        if old_meta.get("url") and old_meta.get("url") != chapter.url:
+            reason = "来源地址已变"
+        else:
+            try:
+                prev_total = int(old_meta.get("pages_total") or 0)
+            except (TypeError, ValueError):
+                prev_total = 0
+            existing = [p for p in folder.iterdir()
+                        if p.is_file() and p.suffix.lower().lstrip(".") in IMG_EXT]
+            if existing and prev_total and prev_total != len(imgs):
+                reason = f"页清单变化（{prev_total} → {len(imgs)} 页）"
+            elif existing and len(existing) > len(imgs):
+                reason = f"旧缓存多余图片（{len(existing)} 张，新清单 {len(imgs)} 页）"
+            elif any(not p.stem.isdigit() or not (1 <= int(p.stem) <= len(imgs)) for p in existing):
+                reason = "旧缓存页码异常"
+        if reason:
+            self.log(f"  ! 第 {fmt_chapter_number(chapter.number)} 话{reason}，清理旧缓存重下")
+            clear_chapter_cache(folder)
         write_json_file(folder / SOURCE_META_NAME, {
             "title": manga.title,
             "manga_url": manga.url,

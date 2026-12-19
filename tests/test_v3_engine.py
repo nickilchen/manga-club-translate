@@ -338,13 +338,15 @@ class _FakeV3Engine:
     def read_page(self, path):
         return list(self.items)
 
-    def translate_items(self, items, translate_fn, src="ko", translate_sfx=True):
+    def translate_items(self, items, translate_fn, src="ko", translate_sfx=True, retry_fn=None):
         done, skipped = [], []
         for it in items:
             if it["cls"] == "text_free" and not translate_sfx:
                 continue
             zh = translate_fn([it["ko"]], src)[0]
-            done.append({"box": it["box"], "cls": it["cls"], "ko": it["ko"], "zh": zh})
+            done.append({"box": it["box"], "cls": it["cls"], "ko": it["ko"], "zh": zh,
+                         "score": it.get("score", 0.0), "rect": it.get("rect"),
+                         "rect3_used": it.get("rect3_used", False)})
         return done, skipped
 
 
@@ -644,17 +646,31 @@ def test_manga_ft_uses_native_paddleocr_vl_not_remote_py(monkeypatch):
 
 
 def test_docker_runtime_matches_manga_ft_requirements():
-    """部署镜像版本必须满足 Manga-ft 原生 PaddleOCR-VL（torch2.6/transformers5.26）。"""
+    """部署镜像版本必须满足 Manga-ft 原生 PaddleOCR-VL（torch2.6/transformers5.26/jinja2）。"""
     req = (ROOT / "deploy" / "requirements-all.txt").read_text(encoding="utf-8")
     assert "transformers==5.26.0" in req
     assert "torch==2.6.0" in req and "torchvision==0.21.0" in req
+    assert "jinja2>=3.1.6" in req
     assert "4.46.3" not in req
     for name in ("Dockerfile", "deploy/Dockerfile", "deploy/Dockerfile.gpu"):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime" in text, name
 
 
-def test_v3_auto_backend_skips_dead_local_llm(monkeypatch):
+def test_manga_ft_requires_new_enough_jinja2(monkeypatch):
+    """transformers 5.26 的 apply_chat_template 需要 jinja2>=3.1.6，过旧时给明确提示。"""
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (5, 26, 0))
+    monkeypatch.setattr(v3, "_jinja2_version", lambda: (3, 1, 5))
+    with pytest.raises(RuntimeError) as ei:
+        v3._check_manga_ft_runtime()
+    assert "jinja2" in str(ei.value) and "3.1.6" in str(ei.value)
+    monkeypatch.setattr(v3, "_jinja2_version", lambda: (3, 1, 6))
+    v3._check_manga_ft_runtime()
+    monkeypatch.setattr(v3, "_jinja2_version", lambda: ())
+    v3._check_manga_ft_runtime()
+
+
+def test_v3_auto_backend_skips_dead_local_llm(monkeypatch, tmp_path):
     """线上配置了本机 Ollama 但没启动：auto 要回落 NLLB/免费链，不能每页报错。"""
     import manga_llm
     import manga18_local_translate as lt
@@ -666,7 +682,9 @@ def test_v3_auto_backend_skips_dead_local_llm(monkeypatch):
     logs = []
     t = tr.Translator(None, tr.ApiConfig(), log=logs.append)
     monkeypatch.setattr(t, "_local_llm_reachable", lambda base, timeout=1.2: False)
-    opt = tr.TranslateOptions(engine="v3", v3_translate="auto")
+    # 用空的隔离目录，避免本机残留的 tri18b/config.json 影响回落判定
+    opt = tr.TranslateOptions(engine="v3", v3_translate="auto",
+                              v3_model_dir=str(tmp_path))
     assert t._v3_translate_backend(opt) == "localmt"
     # 结果缓存：后续页面不再探测、不再重复日志
     assert any("未监听" in x for x in logs)
@@ -705,3 +723,126 @@ def test_translate_folder_finalizes_tri_backend(monkeypatch, tmp_path):
     assert t._mt.summary() == ""       # 本测试不加载真模型
     t._mt._model = object()
     assert "Tri-1.8B" in t._mt.summary()
+
+
+# --------------------------------------------------------------------------
+# 5. 与参考流水线对齐：Tri 优先/缓存、rect 透传、简化 prompt 重试
+# --------------------------------------------------------------------------
+def test_v3_auto_backend_prefers_tri_when_model_present(monkeypatch, tmp_path):
+    """线上有 Tri 模型时 auto 必须优先 Tri-1.8B，而不是静默换成 NLLB。"""
+    import types
+    import manga_llm
+    import manga18_local_translate as lt
+    (tmp_path / "tri18b").mkdir()
+    (tmp_path / "tri18b" / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(manga_llm, "load_config",
+                        lambda *a, **kw: types.SimpleNamespace(
+                            base="", model="", key="", is_local=False))
+    monkeypatch.setattr(lt, "have_engine", lambda: True)
+    t = tr.Translator(None, tr.ApiConfig())
+    opt = tr.TranslateOptions(engine="v3", v3_translate="auto", v3_model_dir=str(tmp_path))
+    assert t._v3_translate_backend(opt) == "tri"
+
+
+def test_v3_tri_translator_is_cached_across_pages(monkeypatch, tmp_path):
+    """Tri 模型只构造/加载一次：跨页并发不能每页各建一个（会反复加载 7GB）。"""
+    import manga_v3
+    (tmp_path / "tri18b").mkdir()
+    (tmp_path / "tri18b" / "config.json").write_text("{}", encoding="utf-8")
+    created = []
+
+    class FakeTri:
+        def __init__(self, model_dir="", glossary="", log=None):
+            self.dir = __import__("pathlib").Path(model_dir or (tmp_path / "tri18b"))
+            created.append(self)
+
+        def translate(self, texts, src="ko"):
+            return list(texts)
+
+    monkeypatch.setattr(manga_v3, "TriTranslator", FakeTri)
+    t = tr.Translator(None, tr.ApiConfig())
+    opt = tr.TranslateOptions(engine="v3", v3_translate="tri", v3_model_dir=str(tmp_path))
+    a = t._v3_translator(opt, "tri")
+    b = t._v3_translator(opt, "tri")
+    assert a is b and len(created) == 1
+    assert t._mt is a
+
+
+def test_v3_block_carries_rect_metadata_to_erase(monkeypatch, tmp_path):
+    """rect / rect3_used / score 要穿过 Block 与缓存，擦除才能按参考方案扩大搜索窗。"""
+    p = tmp_path / "001.png"
+    p.write_bytes(b"fake")
+    items = [{"box": [20, 100, 120, 180], "cls": "text_free", "score": 0.12,
+              "ko": "와르르", "src": "manga-ft",
+              "rect": [0, 80, 160, 210], "rect3_used": True}]
+    t = _make_translator(monkeypatch, items)
+    _lang, blocks, _n = t._ask_page_v3(p, tr.TranslateOptions(engine="v3"))
+    assert blocks[0].rect == (0, 80, 160, 210)
+    assert blocks[0].rect3_used is True and blocks[0].score == 0.12
+    # 缓存往返（1000 归一化）后仍能还原
+    obj = {"lang": "ko", "blocks": [b.as_dict(200, 300) for b in blocks]}
+    _lang2, got = tr.blocks_from_obj(obj, 200, 300)
+    assert got[0].rect == (0, 80, 160, 210) and got[0].rect3_used is True
+    # 渲染桥接必须把 rect 继续传给 V3Engine.render_page
+    captured = {}
+
+    class _Eng:
+        def render_page(self, path, items, dst):
+            captured["items"] = list(items)
+            dst.write_bytes(b"x")
+            return dst
+
+    monkeypatch.setattr(t, "_v3_engine", lambda opt: _Eng())
+    t._v3_render_page(p, blocks, tr.TranslateOptions(engine="v3"), tmp_path / "out.png")
+    assert captured["items"][0]["rect"] == [0, 80, 160, 210]
+    assert captured["items"][0]["rect3_used"] is True
+
+
+def test_translate_items_uses_simple_retry_when_filtered():
+    """首次译文被指令污染时，重试要走简化 prompt 入口（参考方案 stage4）。"""
+    eng = v3.V3Engine(v3.V3Options())
+    items = [{"box": [0, 0, 100, 40], "cls": "bubble", "score": 0.9,
+              "ko": "안녕하세요 반갑습니다"}]
+    calls = []
+
+    def bad(texts, src="ko"):
+        calls.append(("main", list(texts)))
+        return ["简体中文翻译结果，请勿解释。"]
+
+    def simple(texts, src="ko"):
+        calls.append(("simple", list(texts)))
+        return ["你好，很高兴见到你！"]
+
+    done, skipped = eng.translate_items(items, bad, retry_fn=simple)
+    assert len(done) == 1 and done[0]["zh"] == "你好，很高兴见到你！"
+    assert [c[0] for c in calls] == ["main", "simple"] and not skipped
+
+
+def test_ask_page_v3_korean_gate_counts_boxes_not_lines(monkeypatch, tmp_path):
+    """韩文占比要按检测框合并后统计：1 音节短行不能把整页误踢回常规引擎。"""
+    p = tmp_path / "001.png"
+    p.write_bytes(b"fake")
+    items = []
+    pairs = [("응", "왜"), ("뭐", "해"), ("좋", "아"), ("가", "자")]
+    for i, (a, b) in enumerate(pairs):
+        box = [10, 10 + i * 60, 100, 50 + i * 60]
+        items.append({"box": box, "cls": "bubble", "score": 0.9, "ko": a, "src": "qota"})
+        items.append({"box": box, "cls": "bubble", "score": 0.9, "ko": b, "src": "qota"})
+    t = _make_translator(monkeypatch, items)
+    called = {}
+    monkeypatch.setattr(t, "_ask_page_fallback",
+                        lambda path, opt: called.setdefault("fb", True) and ("en", [], 1))
+    _lang, blocks, _n = t._ask_page_v3(p, tr.TranslateOptions(engine="v3"))
+    assert not called, "正常韩文页不应被踢回常规引擎"
+    assert len(blocks) >= 4
+
+
+def test_tri_prompt_keeps_fixed_glossary_prefix_before_custom(tmp_path):
+    """新方案：固定术语表行必须前置，自定义术语只能追加，不能被替换掉。"""
+    t = v3.TriTranslator(str(tmp_path / "tri18b"), glossary="Alice=爱丽丝")
+    assert t.glossary.startswith(v3.TriTranslator.GLOSS)
+    assert "Alice=爱丽丝" in t.glossary
+    t2 = v3.TriTranslator(str(tmp_path / "tri18b"), glossary="")
+    assert t2.glossary == v3.TriTranslator.GLOSS
+    # 26 条拟声词词典（与 v3.2 文档一致）
+    assert len(v3.SFX) == 26 and v3.SFX["찰랑"] == "哗啦" and v3.SFX["경악"] == "惊愕"

@@ -388,19 +388,36 @@ def _extract_content(raw: bytes) -> str:
 
 @dataclass
 class Block:
-    """一个文字区域。box 是绝对像素坐标 (x0, y0, x1, y1)。"""
+    """一个文字区域。box 是绝对像素坐标 (x0, y0, x1, y1)。
+
+    score / rect / rect3_used 是 v3 流水线的附加信息：rect 为 OCR 裁图框，
+    erase 阶段做字形级分割时要用它扩大搜索窗（否则低置信艺术字只按碎片框
+    擦除，白色描边/大字形会残留）。其它引擎保持默认值即可。
+    """
     box: Tuple[int, int, int, int]
     text: str = ""
     zh: str = ""
     kind: str = "bubble"
+    score: float = 0.0
+    rect: Optional[Tuple[int, int, int, int]] = None
+    rect3_used: bool = False
 
     def as_dict(self, w: int, h: int) -> dict:
         x0, y0, x1, y1 = self.box
-        return {
+        d = {
             "box": [round(x0 / w * 1000), round(y0 / h * 1000),
                     round(x1 / w * 1000), round(y1 / h * 1000)],
             "text": self.text, "zh": self.zh, "kind": self.kind,
         }
+        if self.score:
+            d["score"] = round(float(self.score), 3)
+        if self.rect:
+            rx0, ry0, rx1, ry1 = self.rect
+            d["rect"] = [round(rx0 / w * 1000), round(ry0 / h * 1000),
+                         round(rx1 / w * 1000), round(ry1 / h * 1000)]
+        if self.rect3_used:
+            d["rect3_used"] = True
+        return d
 
 
 @dataclass
@@ -506,7 +523,13 @@ def blocks_from_obj(obj: dict, w: int, h: int, translate_sfx: bool = True) -> Tu
         if kind == "sfx" and not translate_sfx:
             continue
         zh = re.sub(r"\s*\n\s*", "", zh)
-        out.append(Block(box=box, text=orig, zh=zh, kind=kind))
+        rect = _norm_box(item.get("rect"), w, h) if item.get("rect") else None
+        try:
+            score = float(item.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        out.append(Block(box=box, text=orig, zh=zh, kind=kind, score=score,
+                         rect=rect, rect3_used=bool(item.get("rect3_used"))))
 
     out.sort(key=lambda b: (b.box[1], b.box[0]))
     return lang, out
@@ -2057,7 +2080,10 @@ class TranslateOptions:
             # 结果（关 SAM 换擦除算法、关 FT 换 OCR 回退、换渲染器出图不同、换翻译
             # 后端译文不同），全部进摘要。翻译后端用哪个模型由 llm_* 等参数决定，
             # 那部分本来就会改变缓存内容，这里只记后端类型。
-            parts = ["sam" if self.v3_sam else "nosam",
+            # ref2：接入层对齐参考流水线（保留 rect 元数据 / Tri 优先 / 简化重试），
+            # 旧版本缓存的 v3 块缺少 rect 且可能来自 NLLB，必须整体失效重算
+            parts = ["ref2",
+                     "sam" if self.v3_sam else "nosam",
                      "lama" if self.v3_lama else "nolama",
                      "ft" if self.v3_ft else "noft",
                      f"r-{(self.v3_render or 'v3').lower()}",
@@ -2151,6 +2177,8 @@ class Translator:
         self._init_lock = threading.Lock()
         self._v3_auto_backend = None    # v3 auto 选定后固定，避免逐页重探
         self._v3_auto_lock = threading.Lock()
+        self._v3_tri = None             # Tri-1.8B 全局只加载一次（跨页缓存）
+        self._v3_tri_lock = threading.Lock()
 
     # -- 引擎装配 ---------------------------------------------------------
     def _ocr_engine(self, opt: TranslateOptions):
@@ -2371,11 +2399,39 @@ class Translator:
         except Exception:  # noqa: BLE001
             return False
 
-    def _v3_translate_backend(self, opt: TranslateOptions) -> str:
-        """v3 的翻译后端。auto = 有可用 LLM 就用 LLM，否则本机 NLLB，最后免费链。
+    def _v3_tri_dir(self, opt: TranslateOptions) -> Path:
+        """Tri-1.8B 模型目录（与 _v3_translator / _mt_engine 用同一规则）。"""
+        import manga_v3
+        if opt.v3_model_dir:
+            return Path(opt.v3_model_dir) / manga_v3.TRI_REL
+        return manga_v3.resolve_model_dir() / manga_v3.TRI_REL
 
-        auto 只选一次并缓存：本机 LLM 必须端口可达；否则跳过并写一条原因，
-        避免每页重复日志 / 重复连接超时。显式选 llm 仍严格走 LLM（错误可见）。
+    def _v3_tri_translator(self, opt: TranslateOptions):
+        """全局只构造/加载一次 Tri-1.8B，避免每页重载 7GB 模型。"""
+        if self._v3_tri is not None:
+            return self._v3_tri
+        with self._v3_tri_lock:
+            if self._v3_tri is None:
+                import manga_v3
+                tr = manga_v3.TriTranslator(
+                    str(self._v3_tri_dir(opt)) if opt.v3_model_dir else "",
+                    glossary=opt.llm_glossary or "", log=self.log)
+                if not (tr.dir / "config.json").is_file():
+                    raise TranslateError(
+                        f"v3 翻译后端选了 Tri-1.8B，但模型不在 {tr.dir}。\n"
+                        "  要么运行 python3 src/manga_v3.py download tri，"
+                        "要么把翻译后端改成 auto / llm / localmt / free")
+                self._v3_tri = tr
+                if self._mt is None:
+                    self._mt = tr        # 收尾 flush/summary 复用同一个实例
+                self.log("v3 翻译后端：Tri-1.8B（参考方案原模型，CPU bf16）")
+        return self._v3_tri
+
+    def _v3_translate_backend(self, opt: TranslateOptions) -> str:
+        """v3 的翻译后端。auto = LLM → Tri-1.8B（有模型，参考方案）→ NLLB → 免费链。
+
+        参考流水线的高准确率来自 Tri-1.8B；线上已下载 tri18b 时必须优先用它，
+        不能因为装了离线 NLLB 就静默换成 NLLB。auto 只选一次并缓存。
         """
         want = (opt.v3_translate or "auto").strip().lower()
         if want in ("llm", "localmt", "free", "tri"):
@@ -2397,12 +2453,18 @@ class Translator:
                 if cfg.base and cfg.model and (cfg.key or cfg.is_local):
                     if cfg.is_local and not self._local_llm_reachable(cfg.base):
                         self.log(f"  · v3 自动翻译：本机大模型 {cfg.base} 未监听，"
-                                 f"跳过 LLM，改用离线 NLLB / 免费翻译链")
+                                 f"跳过 LLM，改用本机 Tri / NLLB / 免费翻译链")
                     else:
                         backend = "llm"
             except Exception as e:  # noqa: BLE001
                 self.log(f"  · v3 自动翻译：读取大模型配置失败（{type(e).__name__}: {e}）")
-            if backend != "llm":
+            if backend not in ("llm", "tri"):
+                try:
+                    if (self._v3_tri_dir(opt) / "config.json").is_file():
+                        backend = "tri"
+                except Exception:  # noqa: BLE001
+                    pass
+            if backend not in ("llm", "tri"):
                 try:
                     import manga18_local_translate as lt
                     if lt.have_engine():
@@ -2415,17 +2477,7 @@ class Translator:
     def _v3_translator(self, opt: TranslateOptions, backend: str):
         """按后端返回 translate(texts, src) -> list[str] 的可调用对象。"""
         if backend == "tri":
-            import manga_v3
-            tri_dir = str(Path(opt.v3_model_dir) / "tri18b") if opt.v3_model_dir else ""
-            tr = manga_v3.TriTranslator(tri_dir, glossary=opt.llm_glossary or "",
-                                        log=self.log)
-            # Tri 未下载时立刻给明确错误，而不是等翻第一页才失败
-            if not (tr.dir / "config.json").is_file():
-                raise TranslateError(
-                    f"v3 翻译后端选了 Tri-1.8B，但模型不在 {tr.dir}。\n"
-                    "  要么运行 python3 src/manga_v3.py download tri，"
-                    "要么把翻译后端改成 auto / llm / localmt / free")
-            return tr
+            return self._v3_tri_translator(opt)
         mt = self._mt_engine(opt, force=backend)
         return mt
 
@@ -2438,7 +2490,10 @@ class Translator:
             if not b.zh:
                 continue
             cls = "text_free" if b.kind == "stroke" else "bubble"
-            items.append({"box": list(b.box), "cls": cls, "ko": b.text, "zh": b.zh})
+            items.append({"box": list(b.box), "cls": cls, "ko": b.text, "zh": b.zh,
+                          "score": float(getattr(b, "score", 0.0) or 0.0),
+                          "rect": list(b.rect) if getattr(b, "rect", None) else None,
+                          "rect3_used": bool(getattr(b, "rect3_used", False))})
         if not items:
             # 没有译文：原图直接复制一份，别让输出目录缺页
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -2475,15 +2530,7 @@ class Translator:
             if kind in ("v3", "v3.2", "v32", "pipeline3"):
                 kind = self._v3_translate_backend(opt)
                 if kind == "tri":
-                    import manga_v3
-                    tri_dir = str(Path(opt.v3_model_dir) / "tri18b") if opt.v3_model_dir else ""
-                    tri = manga_v3.TriTranslator(tri_dir, glossary=opt.llm_glossary or "",
-                                                 log=self.log)
-                    if not (tri.dir / "config.json").is_file():
-                        raise TranslateError(
-                            f"v3 翻译后端选了 Tri-1.8B，但模型不在 {tri.dir}。\n"
-                            "  要么运行 python3 src/manga_v3.py download tri，"
-                            "要么把翻译后端改成 auto / llm / localmt / free")
+                    tri = self._v3_tri_translator(opt)
                     self._mt = tri
                     return tri
             # localmt：识别与翻译都在本机，不连任何在线翻译接口
@@ -2635,12 +2682,21 @@ class Translator:
         # v3_translate 走，别把整页白白漏掉。本站源图常是英文译本 + 韩文拟声词。
         try:
             import manga_v3 as _v3m
-            valid = sum(1 for it in items if _v3m.valid_korean(str(it.get("ko") or "")))
+            # 与参考方案 stage4 同粒度：先按检测框合并多行再判韩文有效性，
+            # 不能按单行统计——「응?」「뭐?」这类 1 音节短行会被误判成噪声，
+            # 把整页正常韩文误踢回常规引擎
+            _groups: Dict[Tuple[int, ...], List[str]] = {}
+            for it in items:
+                _key = tuple(int(v) for v in (it.get("box") or (0, 0, 1, 1)))
+                _groups.setdefault(_key, []).append(str(it.get("ko") or ""))
+            _joined = [" ".join(v).strip() for v in _groups.values()]
+            valid = sum(1 for k in _joined if _v3m.valid_korean(k))
+            boxes_n = len(_joined)
         except Exception:  # noqa: BLE001
-            valid = len(items)
+            valid, boxes_n = len(items), len(items)
         if opt.engine_fallback and (valid == 0
-                                    or (len(items) >= 4 and valid < 0.35 * len(items))):
-            self.log(f"  · {path.name}：v3 识别韩文占比过低（{valid}/{len(items)}），"
+                                    or (boxes_n >= 4 and valid < 0.35 * boxes_n)):
+            self.log(f"  · {path.name}：v3 识别韩文占比过低（{valid}/{boxes_n} 框），"
                      f"本页改用常规引擎")
             return self._ask_page_fallback(path, opt)
 
@@ -2653,14 +2709,19 @@ class Translator:
         try:
             done, skipped = eng.translate_items(
                 items, tr.translate, src="ko",
-                translate_sfx=bool(opt.render.translate_sfx))
+                translate_sfx=bool(opt.render.translate_sfx),
+                retry_fn=getattr(tr, "translate_simple", None))
         except Exception as e:  # noqa: BLE001
             raise TranslateError(f"v3 翻译失败（后端 {backend}）：{type(e).__name__}: {e}") from e
 
         blocks: List[Block] = []
         for it in done:
+            rect = it.get("rect")
             blocks.append(Block(box=tuple(it["box"]), text=it["ko"], zh=it["zh"],
-                                kind=("stroke" if it["cls"] == "text_free" else "bubble")))
+                                kind=("stroke" if it["cls"] == "text_free" else "bubble"),
+                                score=float(it.get("score") or 0.0),
+                                rect=tuple(rect) if rect else None,
+                                rect3_used=bool(it.get("rect3_used"))))
         if skipped:
             self.log(f"  · {path.name}[v3]：识别 {len(items)} 行 → {len(blocks)} 条译文，"
                      f"跳过 {len(skipped)} 条（"
@@ -3149,8 +3210,15 @@ def _image_size(data: bytes) -> Tuple[int, int]:
 
 def _block_from_dict(d: dict, w: int, h: int) -> Block:
     box = _norm_box(d.get("box"), w, h) or (0, 0, 4, 4)
+    rect = _norm_box(d.get("rect"), w, h) if d.get("rect") else None
+    try:
+        score = float(d.get("score") or 0.0)
+    except (TypeError, ValueError):
+        score = 0.0
     return Block(box=box, text=str(d.get("text") or ""),
-                 zh=str(d.get("zh") or ""), kind=str(d.get("kind") or "bubble"))
+                 zh=str(d.get("zh") or ""), kind=str(d.get("kind") or "bubble"),
+                 score=score, rect=rect,
+                 rect3_used=bool(d.get("rect3_used")))
 
 
 def _write_text(folder: Path, rep: ChapterReport) -> None:
