@@ -15,6 +15,7 @@ numpy>=1.24
 tokenizers>=0.15
 
 # v3.2 流水线（engine=v3，可选；模型放 MANGA_V3_MODEL_DIR，见 deploy/download_v3_models.sh）
-transformers>=4.40
-accelerate>=0.30
+# Manga-ft v1.1 使用 transformers 5.26 原生 PaddleOCR-VL（基础镜像 torch 2.6）
+transformers>=5.26
+accelerate>=1.1
 segment-anything>=1.0

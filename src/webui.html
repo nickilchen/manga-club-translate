@@ -260,25 +260,490 @@
     .toast{left:12px;right:12px;transform:translateY(20px);text-align:center}
     .toast.on{transform:translateY(0)}
   }
+  /* ======================================================================
+     UI Refresh — 清爽工作台主题（仅视觉样式，不改接口与交互逻辑）
+     ====================================================================== */
+  :root{
+    --bg:#f3f5fb; --card:#fff; --line:#e2e7f1; --line2:#edf0f7;
+    --ink:#192137; --ink2:#536079; --ink3:#8792a8;
+    --accent:#4b63e6; --accent-soft:#edf1ff;
+    --ok:#0b9c68; --warn:#cf7a00; --bad:#db4a4a;
+    --radius:16px;
+  }
+  html{scroll-behavior:smooth}
+  body{
+    min-height:100vh;
+    background:
+      radial-gradient(900px 420px at 5% -10%,rgba(75,99,230,.13),transparent 62%),
+      radial-gradient(720px 380px at 98% 0%,rgba(125,91,239,.09),transparent 64%),
+      var(--bg);
+    font-size:14px;
+  }
+  ::selection{background:rgba(75,99,230,.18)}
+  :focus-visible{outline:2px solid rgba(75,99,230,.6);outline-offset:2px}
+  *{scrollbar-width:thin;scrollbar-color:#cfd7e8 transparent}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-thumb{background:#cfd7e8;border-radius:999px}
+  ::-webkit-scrollbar-thumb:hover{background:#b7c2d9}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* 顶栏 */
+  .top{
+    height:70px;padding:0 max(24px,calc((100vw - 1400px) / 2));gap:18px;
+    background:rgba(255,255,255,.82);border-bottom:1px solid rgba(220,226,240,.9);
+    backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);
+    box-shadow:0 4px 24px rgba(35,49,91,.045);
+  }
+  .brand{gap:11px;flex:none;letter-spacing:0}
+  .brand-mark{
+    width:38px;height:38px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;
+    color:#fff;background:linear-gradient(135deg,#5a70ee,#7b5ce8);
+    box-shadow:0 8px 18px rgba(75,99,230,.28),inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .brand-mark svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .brand-copy{display:flex;flex-direction:column;line-height:1.2}
+  .brand-copy strong{font-size:15.5px;font-weight:700;letter-spacing:.1px;color:var(--ink)}
+  .brand-copy small{font-size:10.5px;font-weight:450;color:var(--ink3);letter-spacing:.6px;margin-top:2px}
+  .brand .ver{font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);
+    border:1px solid #dbe3ff;border-radius:999px;padding:2px 8px;margin-left:2px}
+  .brand .ver:empty{display:none}
+
+  .lights{flex:1;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+  .status-group{
+    display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:4px 5px;
+    background:rgba(246,248,253,.9);border:1px solid var(--line2);border-radius:12px;
+  }
+  .light{padding:5px 8px;border-radius:8px;font-size:12px;gap:6px;color:var(--ink2);
+    transition:background .15s ease}
+  .light:hover{background:#eef2fb}
+  .light i{width:7px;height:7px;box-shadow:0 0 0 3px rgba(135,146,168,.1)}
+  .light.ok i{background:var(--ok);box-shadow:0 0 0 3px rgba(11,156,104,.13)}
+  .light.bad i{background:var(--bad);box-shadow:0 0 0 3px rgba(219,74,74,.12)}
+  .light.warn i{background:var(--warn);box-shadow:0 0 0 3px rgba(207,122,0,.13)}
+  .path{font-size:11.5px;max-width:150px;margin-left:2px;letter-spacing:.1px}
+  .top-actions{display:flex;align-items:center;gap:8px;flex:none}
+
+  /* 源站选择 */
+  .sourcebar{
+    display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:11px 16px 0;
+    font-size:12px;color:var(--ink2);
+  }
+  .sourcebar label{font-size:11.5px;font-weight:600;color:var(--ink3);white-space:nowrap}
+  .src-dot{width:8px;height:8px;border-radius:50%;background:#19b37b;
+    box-shadow:0 0 0 3px rgba(25,179,123,.13);flex:none}
+  .sourcebar select{
+    flex:1;min-width:120px;height:34px;padding:0 26px 0 10px;border:1px solid var(--line);
+    border-radius:9px;background:#f8faff;font-size:12.5px;font-weight:600;color:var(--ink);
+    appearance:none;-webkit-appearance:none;cursor:pointer;
+    background-image:linear-gradient(45deg,transparent 50%,#8b96aa 50%),
+      linear-gradient(135deg,#8b96aa 50%,transparent 50%);
+    background-position:calc(100% - 14px) 14px,calc(100% - 10px) 14px;
+    background-size:4px 4px,4px 4px;background-repeat:no-repeat;
+  }
+  .sourcebar .btn{height:32px;padding:0 9px;font-size:11.5px;border-radius:8px;flex:none}
+  .sourcebar .btn.danger{color:var(--bad)}
+  .sourcebar .btn.danger:hover{background:#fff1f1;color:var(--bad)}
+  .sourcebar .btn:disabled{opacity:.35;pointer-events:none}
+  @media(max-width:640px){
+    .sourcebar{padding:10px 12px 0}
+    .sourcebar select{height:38px;font-size:14px}
+    .sourcebar .btn{height:36px}
+  }
+
+  /* 按钮与输入 */
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    height:38px;padding:0 14px;border-radius:10px;border:1px solid var(--line);
+    background:#fff;color:var(--ink2);font-weight:550;
+    box-shadow:0 1px 2px rgba(31,45,84,.04);
+    transition:background .16s ease,border-color .16s ease,color .16s ease,
+               box-shadow .16s ease,transform .16s ease;
+  }
+  .btn:hover{border-color:#cbd5e8;background:#f9fbff;color:var(--ink);
+    box-shadow:0 4px 12px rgba(31,45,84,.07)}
+  .btn:active{transform:translateY(1px)}
+  .btn:disabled,.btn:disabled:hover{opacity:.45;background:#eef1f7;border-color:var(--line);
+    color:var(--ink3);box-shadow:none;transform:none}
+  .btn.sm{height:34px;padding:0 12px;border-radius:9px;font-size:12.5px}
+  .btn.ghost{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink2)}
+  .btn.ghost:hover{background:#eef2fb;color:var(--ink)}
+  .btn.primary{
+    background:linear-gradient(135deg,#536bea,#6c5ce7);border-color:transparent;color:#fff;font-weight:650;
+    box-shadow:0 7px 18px rgba(75,99,230,.26),inset 0 1px 0 rgba(255,255,255,.18);
+  }
+  .btn.primary:hover{background:linear-gradient(135deg,#485fdd,#6050df);color:#fff;
+    box-shadow:0 9px 22px rgba(75,99,230,.32)}
+  .btn.primary:disabled,.btn.primary:disabled:hover{background:#c9d2ed;color:#fff;opacity:.72}
+  .top-actions .btn{box-shadow:0 1px 2px rgba(31,45,84,.05);font-size:12.5px}
+  .top-actions .btn.reader{background:#1d2740;border-color:#1d2740;color:#fff}
+  .top-actions .btn.reader:hover{background:#283654;border-color:#283654;color:#fff}
+
+  input,select,textarea{transition:border-color .16s ease,box-shadow .16s ease,background .16s ease}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:#9aabf3!important;
+    box-shadow:0 0 0 3px rgba(75,99,230,.12);background:#fff!important}
+  input::placeholder,textarea::placeholder{color:#a2acc0}
+  input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;cursor:pointer}
+
+  /* 页面引导 */
+  .page-intro{
+    max-width:1400px;margin:0 auto;padding:28px 24px 2px;
+    display:flex;align-items:flex-end;justify-content:space-between;gap:24px;
+  }
+  .page-intro .eyebrow{
+    font-size:10.5px;font-weight:700;letter-spacing:.15em;color:var(--accent);margin-bottom:6px;
+  }
+  .page-intro h1{margin:0;font-size:25px;font-weight:750;letter-spacing:-.4px;color:var(--ink);line-height:1.25}
+  .page-intro p{margin:7px 0 0;font-size:13px;color:var(--ink2);line-height:1.65}
+  .flow-hint{display:flex;align-items:center;gap:8px;flex:none;padding-bottom:4px}
+  .flow-hint span{
+    padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.7);
+    font-size:12px;color:var(--ink2);white-space:nowrap;
+  }
+  .flow-hint span:last-child{background:var(--accent-soft);border-color:#d6deff;color:var(--accent);font-weight:650}
+  .flow-hint i{width:18px;height:1px;background:#cbd4e5;position:relative;flex:none}
+  .flow-hint i::after{content:"";position:absolute;right:0;top:-3px;width:6px;height:6px;
+    border-top:1.5px solid #cbd4e5;border-right:1.5px solid #cbd4e5;transform:rotate(45deg)}
+
+  /* 主布局与卡片 */
+  .wrap{
+    max-width:1400px;margin:0 auto;grid-template-columns:340px minmax(0,1fr);gap:20px;
+    padding:20px 24px 38px;align-items:stretch;
+  }
+  /* 左右两列卡片底部对齐：左侧卡片随右侧拉伸，列表撑满剩余高度，「站上最新」贴底 */
+  .wrap > .card:first-child{display:flex;flex-direction:column}
+  .wrap > .card:first-child .results{flex:1 1 auto}
+  .wrap > .card:first-child .browsebar{margin-top:auto}
+  #jobWrap{padding-top:0}
+  .card{
+    background:rgba(255,255,255,.96);border:1px solid rgba(222,228,241,.95);border-radius:var(--radius);
+    box-shadow:0 12px 34px rgba(35,49,91,.065),0 2px 5px rgba(35,49,91,.025);
+  }
+  .card h2{
+    min-height:56px;padding:0 18px;font-size:14px;font-weight:650;color:var(--ink);letter-spacing:.1px;
+    background:linear-gradient(180deg,#fff,#fbfcff);border-bottom:1px solid var(--line2);gap:10px;
+  }
+  .card h2 .sub{
+    margin-left:auto;font-size:11.5px;font-weight:500;color:var(--ink2);
+    background:#f2f5fb;border:1px solid #e7ecf5;border-radius:999px;padding:3px 9px;
+  }
+  .card h2 .sub:empty{display:none}
+  .step-no{
+    display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:26px;
+    border-radius:8px;background:var(--accent-soft);border:1px solid #dbe3ff;
+    color:var(--accent);font-size:11px;font-weight:750;letter-spacing:.03em;flex:none;
+  }
+
+  /* 选漫画 */
+  .searchbar{padding:16px;gap:8px;border-bottom:1px solid var(--line2)}
+  .searchbox{position:relative;flex:1;min-width:0;display:flex}
+  .searchbox svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);width:16px;height:16px;
+    fill:none;stroke:#94a0b6;stroke-width:1.8;stroke-linecap:round;pointer-events:none}
+  .searchbar .searchbox input{width:100%;height:40px;padding:0 12px 0 36px;border:1px solid var(--line);
+    border-radius:10px;background:#f8faff;font-size:13px}
+  .searchbar .searchbox input:focus{background:#fff!important}
+  .searchbar>.btn{height:40px;padding:0 15px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .searchbar>.btn:hover{background:#4057d8;border-color:#4057d8;color:#fff}
+  .results{max-height:calc(100vh - 380px);min-height:220px;padding:6px 0}
+  .item{
+    margin:3px 8px;padding:8px;gap:11px;border:1px solid transparent;border-radius:12px;
+    border-bottom:0;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease;
+  }
+  .item:hover{background:#f7f9fe;border-color:#e5eafa}
+  .item.active{background:var(--accent-soft);border-color:#d4ddff;box-shadow:none}
+  .item .cv{width:42px;height:58px;flex-basis:42px;border-radius:8px;box-shadow:0 2px 6px rgba(27,39,73,.12)}
+  .item .t{font-size:13px;font-weight:600;line-height:1.4;color:var(--ink)}
+  .item .u{font-size:11px;margin-top:4px}
+  .empty{
+    padding:44px 20px;color:var(--ink3);font-size:12.5px;line-height:1.75;gap:6px;
+    background:radial-gradient(220px 100px at 50% 42%,rgba(75,99,230,.045),transparent 75%);
+  }
+  .empty b{display:block;color:var(--ink2);font-size:13.5px;font-weight:600;margin-bottom:2px}
+  .browsebar{padding:11px 14px;background:#fafbfe;border-top:1px solid var(--line2)}
+  .browsebar #btnBrowse{color:var(--accent);background:#f0f3ff;border-color:#e2e8ff}
+  .browsebar #btnBrowse:hover{background:#e8edff;border-color:#cfd9ff}
+  .pager{flex-wrap:wrap;gap:5px}
+  .pager .pgInfo{font-size:11.5px;min-width:48px}
+
+  /* 选话 */
+  .head{padding:16px 18px;background:linear-gradient(135deg,#f8faff,#f5f7fd);gap:14px}
+  .head .cv{width:62px;height:84px;border-radius:10px;box-shadow:0 5px 14px rgba(27,39,73,.14)}
+  .head h1{font-size:17px;line-height:1.35;color:var(--ink)}
+  .head .meta{font-size:11.5px;margin-top:5px;max-width:600px;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;word-break:normal}
+  .toolbar{padding:11px 16px;gap:7px;background:#fcfdff;border-bottom:1px solid var(--line2)}
+  .toolbar .btn{height:32px;padding:0 11px;font-size:12px;border-radius:8px}
+  .range{gap:6px}
+  .range input{height:32px;width:124px;border-radius:8px;background:#f9faff;font-size:12.5px}
+  .count{
+    font-size:11.5px;color:var(--ink2);background:#f2f5fb;border:1px solid #e8edf6;
+    border-radius:999px;padding:4px 10px;white-space:nowrap;
+  }
+  .count b{font-size:12.5px;color:var(--accent);font-weight:700}
+  .grid{padding:16px;gap:8px;min-height:184px;max-height:min(44vh,360px)}
+  .grid .empty{width:100%;background:none;padding:48px 16px}
+  .chip{
+    min-width:54px;text-align:center;padding:7px 12px;border:1px solid #dfe5f1;border-radius:9px;
+    background:#f9faff;color:var(--ink2);font-size:12.5px;font-weight:500;
+    transition:transform .13s ease,background .13s ease,border-color .13s ease,box-shadow .13s ease,color .13s ease;
+  }
+  .chip:hover{border-color:#b9c6ed;background:#fff;color:var(--accent);transform:translateY(-1px)}
+  .chip.on{background:linear-gradient(135deg,#536bea,#6c5ce7);border-color:transparent;color:#fff;
+    font-weight:650;box-shadow:0 4px 11px rgba(75,99,230,.25);transform:none}
+  .chip.on:hover{color:#fff}
+
+  /* 设置 */
+  details.set{background:#fff}
+  details.set>summary{
+    padding:15px 18px;gap:9px;font-size:13.5px;font-weight:600;color:var(--ink2);
+    background:#fcfdff;transition:background .15s ease,color .15s ease;
+  }
+  details.set>summary:hover{background:#f7f9ff;color:var(--ink)}
+  details.set>summary::before{color:#9ca8bd;font-size:12px;margin-right:1px;flex:none}
+  details.set[open]>summary{background:#f3f6ff;color:var(--accent)}
+  details.set[open]>summary::before{color:var(--accent)}
+  .set-note{margin-left:auto;font-size:11.5px;font-weight:450;color:var(--ink3)}
+  details.set[open] .set-note{color:#7486c4}
+  .fields{padding:8px 18px 20px;gap:15px 14px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+  .field label{font-size:12px;font-weight:550;color:var(--ink2);margin-bottom:6px}
+  .field input,.field select{
+    height:38px;padding:0 11px;border:1px solid #dfe5f0;border-radius:9px;background:#f9faff;font-size:13px;
+  }
+  .field textarea{padding:9px 11px;border:1px solid #dfe5f0;border-radius:9px;background:#f9faff}
+  .field.wide{margin-top:2px}
+  .field.check{padding-top:23px}
+  .field.check label{font-weight:450;color:var(--ink2);cursor:pointer}
+  .hint{font-size:11px;color:var(--ink3);line-height:1.65}
+  .triple{gap:8px}
+
+  /* 操作条 */
+  .actions{padding:16px 18px;gap:12px;background:linear-gradient(180deg,#fff,#f8faff);
+    border-top:1px solid var(--line2);border-radius:0 0 var(--radius) var(--radius)}
+  #planText{background:transparent;border:0;padding:0;color:var(--ink2);font-size:12.5px}
+  #btnRun{height:42px;min-width:134px;padding:0 24px;font-size:14px;border-radius:11px}
+
+  /* 任务 */
+  .stat{padding:16px 18px 11px;gap:11px;font-size:13px}
+  .badge{padding:4px 10px;font-size:11.5px;font-weight:650}
+  .prog{height:8px;margin:2px 18px 0;background:#edf0f8;box-shadow:inset 0 1px 2px rgba(35,49,91,.05)}
+  .prog i{background:linear-gradient(90deg,#536bea,#8468ee)}
+  .logbox{
+    margin:14px 18px 18px;padding:13px 15px;border-radius:11px;border:1px solid #25324a;
+    background:linear-gradient(180deg,#151c2c,#111725);color:#d4ddeb;
+    font-size:12.5px;line-height:1.7;box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .files{padding:0 18px 18px;gap:9px}
+  .file{padding:10px 13px;border:1px solid var(--line);border-radius:10px;background:#fafbfe;
+    transition:border-color .15s ease,background .15s ease}
+  .file:hover{border-color:#ccd7ef;background:#f6f9ff}
+  a.dl{font-size:12.5px}
+
+  /* 弹窗与模型 */
+  .modal{padding:16px}
+  .modal.on{animation:modalFade .16s ease-out}
+  .mcard{animation:modalRise .2s ease-out}
+  @keyframes modalFade{from{opacity:0}to{opacity:1}}
+  @keyframes modalRise{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+  .modal .bar{padding-bottom:12px}
+  .modal .bar button{background:#273149;border-color:#333f5c;border-radius:9px;padding:7px 13px}
+  .modal .bar button:hover{background:#313d58}
+  .modal img{border-radius:10px;box-shadow:0 18px 50px rgba(0,0,0,.38)}
+  #modelModal{align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(3px)}
+  .mcard{border-radius:18px;box-shadow:0 28px 80px rgba(8,15,35,.36);border:1px solid rgba(255,255,255,.5)}
+  .mhead{padding:15px 18px;font-size:15px;font-weight:650;color:var(--ink)}
+  .mintro{padding:12px 18px;background:#f7f9fe;font-size:12.5px}
+  .msource{padding:11px 18px;background:#fcfdff}
+  .mrow{padding:13px 18px}
+  .mrow:hover{background:#f7f9fe}
+  .mrow .nm{font-size:13px;font-weight:650;color:var(--ink)}
+  .mtag{padding:2px 8px}
+  .mbar{padding:12px 18px;background:#fcfdff}
+  .mlog{margin:0 18px 16px;border-radius:10px;background:#111725;border:1px solid #25324a}
+  .toast{background:#192137;border:1px solid #2d3954;border-radius:12px;padding:11px 18px;
+    box-shadow:0 12px 30px rgba(10,18,40,.3)}
+
+  /* 源站漫画预览 */
+  .head .head-info{min-width:0;flex:1}
+  .preview-btn{
+    flex:none;align-self:flex-start;height:32px;padding:0 11px;border-radius:8px;
+    color:var(--accent);background:#eef2ff;border-color:#dbe3ff;font-size:11.5px;font-weight:600;
+  }
+  .preview-btn:hover{background:#e5ebff;border-color:#cbd8ff;color:var(--accent)}
+  .preview-btn:disabled{opacity:.45}
+  #sourceModal{align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(5px)}
+  .spcard{
+    width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;overflow:hidden;
+    background:#fff;border-radius:18px;box-shadow:0 28px 90px rgba(7,13,34,.42);
+    animation:modalRise .2s ease-out;
+  }
+  .sphead{display:flex;gap:20px;padding:22px 22px 18px;border-bottom:1px solid var(--line2);
+    background:linear-gradient(135deg,#f8faff 0%,#fff 58%,#f8f6ff 100%)}
+  .spcover{
+    width:132px;height:184px;flex:none;border-radius:12px;overflow:hidden;position:relative;
+    background:linear-gradient(145deg,#dfe6fa,#ece9fb);box-shadow:0 12px 26px rgba(34,50,99,.18);
+    display:flex;align-items:center;justify-content:center;color:#7b8ab8;font-size:38px;font-weight:750;
+  }
+  .spcover img{width:100%;height:100%;object-fit:cover;display:block}
+  .spcover span{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+  .spinfo{min-width:0;flex:1;display:flex;flex-direction:column}
+  .spkicker{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;
+    letter-spacing:.08em;color:var(--accent);text-transform:uppercase}
+  .spdot{width:7px;height:7px;border-radius:50%;background:#19b37b;box-shadow:0 0 0 3px rgba(25,179,123,.14)}
+  .spinfo h2{margin:6px 0 0;font-size:20px;line-height:1.35;color:var(--ink);letter-spacing:-.2px}
+  .spinfo p{margin:8px 0 0;font-size:12.5px;line-height:1.7;color:var(--ink2);
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .spstats{display:flex;gap:7px;flex-wrap:wrap;margin-top:11px}
+  .spstats span{font-size:11.5px;color:var(--ink2);background:#fff;border:1px solid var(--line);
+    border-radius:999px;padding:4px 9px}
+  .spstats b{color:var(--accent);font-weight:700}
+  .spmeta{margin-top:8px;font-size:11px;color:var(--ink3);word-break:break-all;
+    font-family:ui-monospace,Menlo,Consolas,monospace}
+  .spacts{display:flex;gap:8px;margin-top:auto;padding-top:13px;flex-wrap:wrap}
+  .spacts .btn{height:34px;font-size:12px;text-decoration:none}
+  .spchhead{display:flex;align-items:baseline;gap:8px;padding:14px 22px 8px}
+  .spchhead b{font-size:13px;color:var(--ink)}
+  .spchhead span{font-size:11.5px;color:var(--ink3)}
+  .spchs{
+    display:flex;flex-wrap:wrap;gap:7px;padding:3px 22px 20px;overflow:auto;max-height:250px;
+  }
+  .spch{
+    border:1px solid #dfe5f1;border-radius:8px;background:#f9faff;color:var(--ink2);
+    padding:6px 10px;font-size:11.5px;cursor:pointer;transition:all .13s ease;
+  }
+  .spch:hover{border-color:#b9c6ed;background:#fff;color:var(--accent);transform:translateY(-1px)}
+  .spch.first{border-color:#cfe8da;color:#0b8f61;background:#f2fbf7}
+  .spch.latest{border-color:#d6deff;color:var(--accent);background:var(--accent-soft);font-weight:650}
+  .srcLoading{padding:70px 20px;color:#e3e9f4;font-size:13px;display:flex;align-items:center;gap:9px}
+  .srcLoading .spin{border-color:#3a4658;border-top-color:#9db9ff}
+
+  /* 响应式 */
+  @media(max-width:1120px){
+    .top{height:auto;min-height:68px;padding:10px 18px;flex-wrap:wrap;gap:10px}
+    .lights{flex:1 1 100%;justify-content:flex-start;gap:8px}
+    .status-group{flex:0 1 auto}
+    .top-actions{margin-left:auto}
+    .path{max-width:180px}
+  }
+  @media(max-width:900px){
+    .page-intro{padding:22px 16px 2px}
+    .wrap{grid-template-columns:1fr;padding:16px 16px 30px;gap:14px}
+    .results{max-height:42vh;min-height:150px}
+    .grid{max-height:40vh}
+  }
+  @media(max-width:760px){
+    .mbar{padding:11px 14px;gap:6px}
+    .mbar .sp{display:none}
+    .mbar .count{margin-left:auto;font-size:11px;padding:3px 8px}
+    .mbar .btn.sm{padding:0 9px;font-size:11.5px;height:32px}
+    .mbar .btn.primary.sm{padding:0 11px}
+  }
+  @media(max-width:640px){
+    .top{padding:10px 12px;gap:8px}
+    .brand{gap:8px}
+    .brand-mark{width:34px;height:34px;border-radius:10px}
+    .brand-copy strong{font-size:14px}
+    .brand-copy small{display:none}
+    .lights{width:100%;gap:6px;flex-wrap:wrap}
+    .status-group{flex:1 1 100%;justify-content:space-between;flex-wrap:nowrap;overflow-x:auto;
+      padding:4px;gap:0}
+    .light{padding:4px 5px;font-size:11.5px;gap:5px;flex:none}
+    .light i{width:6px;height:6px}
+    .path{display:none}
+    .top-actions{width:100%;margin-left:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    .top-actions .btn{height:34px;padding:0 6px;font-size:12px;border-radius:9px}
+    .page-intro{padding:18px 14px 2px}
+    .page-intro h1{font-size:21px}
+    .page-intro p{font-size:12.5px;margin-top:5px}
+    .flow-hint{display:none}
+    .wrap{grid-template-columns:1fr;padding:12px 12px 26px;gap:12px}
+    .card{border-radius:14px}
+    .card h2{min-height:50px;padding:0 14px;font-size:13.5px}
+    .step-no{min-width:28px;height:24px}
+    .searchbar{padding:12px;gap:7px}
+    .searchbar .searchbox input{height:42px;font-size:16px}
+    .searchbar>.btn{height:42px;padding:0 13px}
+    .results{max-height:36vh;min-height:126px}
+    .item{margin:3px 6px}
+    .item .t{font-size:13.5px}
+    .head{padding:14px}
+    .head h1{font-size:16px}
+    .toolbar{padding:10px 12px;gap:6px}
+    .range{flex:1 1 100%}
+    .range .btn{flex:none}
+    .grid{padding:12px;gap:7px;max-height:42vh;min-height:140px}
+    .chip{min-height:36px;padding:8px 12px;font-size:13px;min-width:52px}
+    details.set>summary{padding:14px}
+    .set-note{display:none}
+    .fields{padding:6px 14px 16px;gap:13px}
+    .field input,.field select,.field textarea{font-size:16px}
+    .field input,.field select{height:42px}
+    .actions{padding:13px 14px;gap:9px}
+    #btnRun{height:44px;font-size:15px}
+    .stat{padding:13px 14px 9px}
+    .prog{margin:2px 14px 0}
+    .logbox{margin:12px 14px 14px;max-height:38vh}
+    .files{padding:0 14px 14px}
+    .modal{padding:8px}
+    .mcard{max-height:92vh}
+    .mbar .sp{display:none}
+    #sourceModal{padding:10px}
+    .spcard{max-height:92vh;border-radius:15px}
+    .sphead{gap:13px;padding:16px 14px 13px}
+    .spcover{width:96px;height:134px;border-radius:10px;font-size:30px}
+    .spinfo h2{font-size:16px;margin-top:4px}
+    .spinfo p{font-size:12px;-webkit-line-clamp:2;margin-top:6px}
+    .spstats{margin-top:8px}
+    .spstats span{font-size:11px;padding:3px 8px}
+    .spacts{padding-top:10px}
+    .spacts .btn{flex:1;height:38px}
+    .spchhead{padding:12px 14px 7px;flex-wrap:wrap;gap:4px}
+    .spchs{padding:3px 14px 16px;gap:6px;max-height:34vh}
+    .spch{padding:8px 11px;font-size:12px;min-height:36px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
+      transition-duration:.01ms!important;scroll-behavior:auto!important}
+  }
 </style>
 </head>
 <body>
 
 <div class="top">
-  <div class="brand"><span class="dot"></span>一键汉化<span class="ver" id="appVer"></span></div>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H6.5A2.5 2.5 0 0 0 4 22z"/><path d="M4 5.5v14M8.5 7.5h7M8.5 11.5h5"/></svg>
+    </span>
+    <span class="brand-copy"><strong>Manga Club</strong><small>一键汉化工作台</small></span>
+    <span class="ver" id="appVer"></span>
+  </div>
   <div class="lights">
-    <div class="light" id="ltOcr"><i></i><span>OCR</span></div>
-    <div class="light" id="ltMt"><i></i><span>离线翻译</span></div>
-    <div class="light" id="ltLlm" style="display:none"><i></i><span>大模型</span></div>
-    <div class="light" id="ltGpu"><i></i><span>GPU</span></div>
-    <div class="light" id="ltSite"><i></i><span>站点</span></div>
-    <div class="light" id="ltFont"><i></i><span>字体</span></div>
+    <div class="status-group" aria-label="运行状态">
+      <div class="light" id="ltOcr"><i></i><span>OCR</span></div>
+      <div class="light" id="ltMt"><i></i><span>离线翻译</span></div>
+      <div class="light" id="ltLlm" style="display:none"><i></i><span>大模型</span></div>
+      <div class="light" id="ltGpu"><i></i><span>GPU</span></div>
+      <div class="light" id="ltSite"><i></i><span>站点</span></div>
+      <div class="light" id="ltFont"><i></i><span>字体</span></div>
+    </div>
     <span class="path" id="outPath"></span>
-    <button class="btn sm" onclick="openReader('/reader')" title="书架 + 在线阅读">看书 →</button>
-    <button class="btn sm" onclick="openModels()" title="下载离线翻译 / 多语种识别模型">模型下载</button>
-    <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
+    <div class="top-actions">
+      <button class="btn sm reader" onclick="openReader('/reader', event)" title="书架 + 在线阅读">进入书架 →</button>
+      <button class="btn sm" onclick="openModels()" title="下载离线翻译 / 多语种识别模型">模型下载</button>
+      <button class="btn sm" onclick="checkHealth(true)">重新检测</button>
+    </div>
   </div>
 </div>
+
+<section class="page-intro">
+  <div>
+    <div class="eyebrow">MANGA CLUB TRANSLATE</div>
+    <h1>漫画汉化工作台</h1>
+    <p>搜索想看的漫画，勾选章节后开始汉化；成品会自动进入书架，随时在线阅读。</p>
+  </div>
+  <div class="flow-hint" aria-hidden="true">
+    <span>选择漫画</span><i></i><span>勾选章节</span><i></i><span>开始汉化</span>
+  </div>
+</section>
 
 <div id="mirrorBar" style="display:none;margin:0 16px;padding:9px 14px;border-radius:8px;
      background:#fff6e5;border:1px solid #f0d9a8;color:#8a5b00;font-size:12.5px"></div>
@@ -286,13 +751,23 @@
 <div class="wrap">
   <!-- 左：选漫画 -->
   <div class="card">
-    <h2>① 选漫画<span class="sub" id="srcCount"></span></h2>
+    <h2><span class="step-no">01</span><span>选择漫画</span><span class="sub" id="srcCount"></span></h2>
+    <div class="sourcebar">
+      <span class="src-dot" aria-hidden="true"></span>
+      <label for="optSource">源站</label>
+      <select id="optSource" onchange="switchSource(this.value)" title="切换漫画源站"></select>
+      <button class="btn sm ghost" type="button" onclick="addSource()" title="添加自定义源站">＋ 添加</button>
+      <button class="btn sm ghost danger" type="button" id="btnDelSource" onclick="removeSource()" title="删除当前自定义源站">移除</button>
+    </div>
     <div class="searchbar">
-      <input id="q" placeholder="搜标题，例如 secret class" onkeydown="if(event.key==='Enter')doSearch()">
+      <div class="searchbox">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" aria-label="搜索漫画标题" placeholder="搜标题，例如 secret class" onkeydown="if(event.key==='Enter')doSearch()">
+      </div>
       <button class="btn" onclick="doSearch()">搜索</button>
     </div>
     <div class="results" id="results">
-      <div class="empty">输入关键词搜索，或点下面的「站上最新」翻列表</div>
+      <div class="empty"><b>找到想看的漫画</b>输入关键词搜索，或浏览站上最新内容</div>
     </div>
     <div class="browsebar">
       <button class="btn sm ghost" id="btnBrowse" onclick="doBrowse(1)">站上最新 →</button>
@@ -306,13 +781,15 @@
 
   <!-- 右：选话 + 设置 + 跑 -->
   <div class="card" id="rightCard">
-    <h2>② 选话<span class="sub" id="chSub">还没选漫画</span></h2>
+    <h2><span class="step-no">02</span><span>选择章节</span><span class="sub" id="chSub">还没选漫画</span></h2>
     <div class="head" id="mangaHead" style="display:none">
       <img class="cv" id="mCover" alt="" onerror="this.style.display='none'">
-      <div style="min-width:0">
+      <div class="head-info">
         <h1 id="mTitle"></h1>
         <div class="meta" id="mUrl"></div>
       </div>
+      <button class="btn sm preview-btn" id="btnSourcePreview" type="button"
+              onclick="openSourcePreview()" disabled title="预览源站封面、简介和章节，不下载">源站预览</button>
     </div>
 
     <div class="toolbar">
@@ -329,11 +806,11 @@
     </div>
 
     <div class="grid" id="chapters">
-      <div class="empty" style="width:100%">先在左边点一本漫画</div>
+      <div class="empty" style="width:100%"><b>还没有可选择的章节</b>先在上方或左侧选择一本漫画</div>
     </div>
 
     <details class="set" id="setBox">
-      <summary>③ 设置（一般不用动）</summary>
+      <summary><span class="step-no">03</span><span>翻译设置</span><span class="set-note">一般保持默认即可</span></summary>
       <div class="fields">
         <div class="field wide">
           <label>识别 / 翻译引擎</label>
@@ -479,7 +956,7 @@
 <!-- 任务 -->
 <div class="wrap" id="jobWrap" style="display:none;padding-top:0">
   <div class="card" style="grid-column:1/-1">
-    <h2>④ 任务<span class="sub" id="jobId"></span></h2>
+    <h2><span class="step-no">04</span><span>汉化任务</span><span class="sub" id="jobId"></span></h2>
     <div class="stat">
       <span class="badge queued" id="jBadge">排队</span>
       <span id="jStage">准备中…</span>
@@ -492,6 +969,31 @@
     <div class="prog" id="jProg"><i></i></div>
     <div class="logbox" id="jLog"></div>
     <div class="files" id="jFiles"></div>
+  </div>
+</div>
+
+<!-- 源站漫画预览 -->
+<div class="modal" id="sourceModal" style="background:rgba(12,18,36,.55)">
+  <div class="spcard">
+    <div class="sphead">
+      <div class="spcover">
+        <img id="spCover" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
+        <span id="spPh" style="display:none"></span>
+      </div>
+      <div class="spinfo">
+        <div class="spkicker"><span class="spdot"></span><span id="spSource">源站预览</span></div>
+        <h2 id="spTitle"></h2>
+        <p id="spDesc"></p>
+        <div class="spstats" id="spStats"></div>
+        <div class="spmeta" id="spMeta"></div>
+        <div class="spacts">
+          <a class="btn primary sm" id="spLink" target="_blank" rel="noopener">打开源站页面 ↗</a>
+          <button class="btn sm" type="button" onclick="closeSourcePreview()">关闭</button>
+        </div>
+      </div>
+    </div>
+    <div class="spchhead"><b>章节预览</b><span>点任意章节可加载源站原图，不下载、不落盘</span></div>
+    <div class="spchs" id="spChapters"></div>
   </div>
 </div>
 
@@ -552,26 +1054,32 @@
 
 <script>
 const $ = id => document.getElementById(id);
-// 打开阅读器：桌面 exe（pywebview）走 JS API 开新窗口，浏览器走 window.open。
-// target=_blank 在 pywebview 里常被吞掉，必须在 Python 侧显式 create_window。
-function openReader(href) {
+// 打开阅读器：桌面 exe（pywebview）走 JS API 开新窗口；浏览器默认当前页跳转。
+// window.open 在内嵌预览/浏览器拦截弹窗时会静默失败，不如同页跳转可靠；
+// 需要保留控制台时按住 Ctrl / ⌘ / Shift 再点，仍可新标签打开。
+function openReader(href, ev) {
   href = href || '/reader';
   const inDesktop = !!(window.pywebview && window.pywebview.api && window.pywebview.api.open_reader);
   if (inDesktop) {
     try {
       const ret = window.pywebview.api.open_reader(href);
       // 新版 pywebview 返回 Promise；旧版可能返回 undefined
-      if (ret && typeof ret.catch === 'function') ret.catch(() => window.open(href, '_blank'));
-    } catch (e) {
-      window.open(href, '_blank');
-    }
-  } else {
-    window.open(href, '_blank');
+      if (ret && typeof ret.catch === 'function') {
+        ret.catch(() => { window.location.href = href; });
+      }
+      return;
+    } catch (e) { /* 桌面桥接不可用，退回同页跳转 */ }
   }
+  if (ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) {
+    window.open(href, '_blank');
+    return;
+  }
+  window.location.href = href;
 }
 
 const state = {
   manga: null,           // {title,url,cover}
+  preview: null,         // 源站预览载荷：封面/简介/来源/章节
   chapters: [],          // [{number,label,url}]  始终是后端给的升序
   view: [],              // 按当前排序（正序/倒序）排好的，渲染用这个
   sel: new Set(),
@@ -581,7 +1089,7 @@ const state = {
   job: null,
   logIdx: 0,
   timer: null,
-  pages: [], mvIdx: 0,
+  pages: [], mvIdx: 0, mvSource: false,
 };
 
 function toast(msg, ms = 2200) {
@@ -648,17 +1156,17 @@ async function checkHealth(manual) {
     if (isMirror) {
       bar.style.display = 'block';
       bar.innerHTML = '当前连的是<b>本地镜像站</b>（演示 / 联调用），不是线上真实数据。' +
-        '切回真站：去掉 <code>MANGA_BASE</code> 环境变量重启本服务。';
+        '可在「① 选择漫画 → 源站」下拉框切换到内置真实源站。';
       $('ltSite').querySelector('span').textContent += '（镜像）';
       $('ltSite').title = '当前站点：' + d.site.base + '\n' + (d.site.detail || '');
     } else if (!d.site.ok) {
-      // 真站被 Cloudflare 人机校验拦住：给出可操作的指引
+      // 显示后端返回的真实原因（403 / Cloudflare 1034 / 连接超时等），不硬编码 403
       bar.style.display = 'block';
-      bar.innerHTML = '<b>当前站点未通过访问校验</b>（返回 403）。推荐改用免校验的<b>真实数据源</b>：' +
-        '启动服务时设 <code>MANGA_BASE=https://manga18fx.com</code>，站点灯转绿、可直接搜到真实漫画并在线汉化观看。' +
-        '若坚持用官方 manga18.club：在本机浏览器过验证后把 <code>cf_clearance</code> 填进「③ 设置 → Cookie」，' +
-        '且需让请求从已验证的 IP 出去（代理）。' +
-        '<br><span style="color:#a06a00">' + esc(d.site.detail || '') + '</span>';
+      bar.innerHTML = '<b>当前源站访问失败</b> <code>' + esc(d.site.base || '') + '</code>：' +
+        '在「③ 设置 → 代理」填一个可用 HTTP 代理（如 http://127.0.0.1:7890），或给服务设 <code>HTTPS_PROXY</code>；' +
+        '也可以直接在「① 选择漫画 → 源站」切换其它源站。' +
+        '若提示 Cloudflare 校验，可过验证后把 <code>cf_clearance</code> 填进「③ 设置 → Cookie」。' +
+        '<br><span style="color:#a06a00">' + esc(d.site.detail || '请求失败') + '</span>';
     } else {
       bar.style.display = 'none';
     }
@@ -942,6 +1450,13 @@ function renderList(items, label) {
   state.list = items;
 }
 
+function proxyCoverUrl(url) {
+  if (!url) return '';
+  return '/api/cover?url=' + encodeURIComponent(url) +
+    '&cookie=' + encodeURIComponent($('optCookie').value.trim()) +
+    '&proxy=' + encodeURIComponent($('optProxy').value.trim());
+}
+
 async function pickManga(i) {
   const it = state.list[i];
   document.querySelectorAll('.item').forEach(el =>
@@ -949,8 +1464,11 @@ async function pickManga(i) {
   $('mangaHead').style.display = 'flex';
   $('mTitle').textContent = it.title;
   $('mUrl').textContent = it.url;
-  $('mCover').style.display = '';
-  $('mCover').src = it.cover || '';
+  $('btnSourcePreview').disabled = true;
+  state.preview = null;
+  const previewCv = it.cover ? proxyCoverUrl(it.cover) : '';
+  $('mCover').style.display = previewCv ? '' : 'none';
+  if (previewCv) $('mCover').src = previewCv;
   $('chapters').innerHTML = '<div class="empty" style="width:100%"><span class="spin"></span> 拉章节…</div>';
   $('chSub').textContent = '加载中…';
   try {
@@ -959,9 +1477,15 @@ async function pickManga(i) {
                           '&proxy=' + encodeURIComponent($('optProxy').value.trim()));
     const d = await apiJson(r);
     state.manga = { title: d.title || it.title, url: d.url || it.url, cover: d.cover || it.cover };
+    state.preview = d;
     state.chapters = d.chapters || [];
     state.sel.clear(); state.lastIdx = -1;
     $('mTitle').textContent = state.manga.title;
+    $('mUrl').textContent = state.manga.url;
+    const pv = d.cover_proxy || proxyCoverUrl(d.cover || it.cover);
+    $('mCover').style.display = pv ? '' : 'none';
+    if (pv) $('mCover').src = pv;
+    $('btnSourcePreview').disabled = false;
     const n = state.chapters.length;
     const decl = d.declared || 0;
     $('chSub').textContent = '共 ' + n + ' 话' + (decl > n ? ' · 站点写 ' + decl : '');
@@ -1338,7 +1862,7 @@ function applyReadLink(report) {
   }
   // 先让后端清缓存，保证深链打开时新话已经在书架里
   fetch('/api/library/refresh', { method: 'POST' }).catch(() => {});
-  btn.onclick = () => openReader(href);
+  btn.onclick = ev => openReader(href, ev);
 }
 
 function appendLog(lines) {
@@ -1386,6 +1910,77 @@ async function loadFiles() {
     </div>`).join('');
 }
 
+/* ---------------- 源站漫画预览 ---------------- */
+function closeSourcePreview() { $('sourceModal').classList.remove('on'); }
+function openSourcePreview() {
+  const p = state.preview;
+  if (!p) { toast('章节还在加载，稍等再点源站预览'); return; }
+  const name = (p.source && p.source.name) || '当前源站';
+  $('spSource').textContent = '源站预览 · ' + name;
+  $('spTitle').textContent = p.title || state.manga?.title || '未命名漫画';
+  $('spDesc').textContent = p.description || '该源站页面没有提供漫画简介，可查看下方章节并点击预览原图。';
+  const cover = p.cover_proxy || proxyCoverUrl(p.cover || '');
+  const img = $('spCover');
+  if (cover) {
+    img.style.display = ''; img.src = cover; img.alt = p.title || '';
+    $('spPh').style.display = 'none';
+  } else {
+    img.style.display = 'none';
+    $('spPh').style.display = 'flex';
+    $('spPh').textContent = (p.title || '漫').slice(0, 1);
+  }
+  const total = p.total || (p.chapters || []).length;
+  const decl = p.declared || 0;
+  $('spStats').innerHTML =
+    `<span>共 <b>${total}</b> 话</span>` +
+    (p.first ? `<span>最早 ${esc(p.first)}</span>` : '') +
+    (p.latest ? `<span>最新 ${esc(p.latest)}</span>` : '') +
+    (decl > total ? `<span>站点声明 <b>${decl}</b> 话</span>` : '') +
+    `<span>${p.chapters && p.chapters.length ? '列表来自源站页面' : '未解析到章节'}</span>`;
+  $('spMeta').textContent = (p.source && p.source.base ? '源站：' + p.source.base + ' · ' : '') +
+    '地址：' + (p.url || '');
+  const link = $('spLink');
+  if (/^https?:\/\//i.test(p.url || '')) {
+    link.href = p.url; link.style.display = '';
+  } else { link.removeAttribute('href'); link.style.display = 'none'; }
+  const list = p.chapters || [];
+  // 最新话排前面，符合「先看更新了什么」的预览习惯；首话单独标记
+  const shown = list.slice().reverse();
+  $('spChapters').innerHTML = shown.length ? shown.map((c, idx) => {
+    const cls = c.number === list[0].number ? ' first'
+      : (c.number === list[list.length - 1].number ? ' latest' : '');
+    return `<button type="button" class="spch${cls}" data-ci="${list.length - 1 - idx}"
+      title="预览 ${esc(c.label)} 的源站原图">${esc(c.label || ('Chapter ' + c.number))}</button>`;
+  }).join('') : '<div class="empty" style="width:100%;padding:20px">没有解析到可预览的章节</div>';
+  $('spChapters').querySelectorAll('.spch').forEach(b => {
+    b.onclick = () => {
+      const ch = list[+b.dataset.ci];
+      if (ch) openSourceChapterPreview(ch);
+    };
+  });
+  $('sourceModal').classList.add('on');
+}
+async function openSourceChapterPreview(ch) {
+  closeSourcePreview();
+  state.mvSource = true;
+  state.pages = []; state.mvIdx = 0;
+  $('modal').classList.add('on');
+  $('mvTitle').textContent = '源站原图 · ' + (ch.label || ('Chapter ' + ch.number));
+  $('mvPos').textContent = '加载中…';
+  $('mvBody').innerHTML = '<div class="srcLoading"><span class="spin"></span>正在解析源站章节原图（不下载、不落盘）…</div>';
+  try {
+    const d = await apiJson(await fetch('/api/read/online?url=' + encodeURIComponent(ch.url) +
+      '&cookie=' + encodeURIComponent($('optCookie').value.trim()) +
+      '&proxy=' + encodeURIComponent($('optProxy').value.trim())));
+    state.pages = (d.pages || []).map(p => ({name: p.name, url: p.url}));
+    if (!state.pages.length) throw new Error('没有解析到原图');
+    showPage();
+  } catch (e) {
+    $('mvPos').textContent = '解析失败';
+    $('mvBody').innerHTML = '<div class="empty" style="color:#ffb3b3">' + esc(e.message) + '</div>';
+  }
+}
+
 /* ---------------- 预览 ---------------- */
 async function openPreview() {
   if (!state.manga) return;
@@ -1397,7 +1992,7 @@ async function openPreview() {
       `&cookie=${encodeURIComponent($('optCookie').value.trim())}` +
       `&proxy=${encodeURIComponent($('optProxy').value.trim())}`);
     const d = await apiJson(r);
-    state.pages = d.pages; state.mvIdx = 0;
+    state.pages = d.pages; state.mvIdx = 0; state.mvSource = false;
     $('modal').classList.add('on');
     $('mvTitle').textContent = `${d.title} · Chapter ${first}` + (d.translated ? ' · 中文版' : ' · 原图');
     showPage();
@@ -1406,8 +2001,10 @@ async function openPreview() {
 function showPage() {
   const p = state.pages[state.mvIdx];
   if (!p) return;
-  $('mvBody').innerHTML = `<img src="/api/img?rel=${encodeURIComponent(p.rel)}" alt="">`;
-  $('mvPos').textContent = `${state.mvIdx + 1} / ${state.pages.length}`;
+  const src = p.url || ('/api/img?rel=' + encodeURIComponent(p.rel));
+  $('mvBody').innerHTML = `<img src="${esc(src)}" alt="">`;
+  $('mvPos').textContent = `${state.mvIdx + 1} / ${state.pages.length}` +
+    (state.mvSource ? ' · 源站原图' : '');
   $('mvBody').scrollTop = 0;
 }
 function mvStep(d) {
@@ -1417,15 +2014,106 @@ function mvStep(d) {
 }
 function closeModal() { $('modal').classList.remove('on'); $('mvBody').innerHTML = ''; }
 document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('sourceModal').classList.contains('on')) {
+    closeSourcePreview();
+    return;
+  }
   if (!$('modal').classList.contains('on')) return;
   if (e.key === 'Escape') closeModal();
   if (e.key === 'ArrowRight') mvStep(1);
   if (e.key === 'ArrowLeft') mvStep(-1);
 });
+$('sourceModal').onclick = e => { if (e.target === $('sourceModal')) closeSourcePreview(); };
+
+/* ---------------- 源站（多源切换 / 自定义） ---------------- */
+let SOURCE_INFO = {active: '', items: []};
+
+function applySourceInfo(d) {
+  if (!d || !d.items) return;
+  SOURCE_INFO = {active: d.active || '', items: d.items || []};
+  const sel = $('optSource');
+  sel.innerHTML = SOURCE_INFO.items.map(s =>
+    `<option value="${esc(s.id)}">${esc(s.name || s.id)}</option>`).join('');
+  sel.value = SOURCE_INFO.active;
+  const cur = SOURCE_INFO.items.find(s => s.id === SOURCE_INFO.active) || {};
+  sel.title = (cur.base || '') + (cur.note ? ' · ' + cur.note : '');
+  $('btnDelSource').disabled = !!cur.builtin;
+}
+function resetMangaPick() {
+  state.manga = null; state.preview = null; state.chapters = []; state.view = []; state.sel.clear();
+  state.lastIdx = -1;
+  $('btnSourcePreview').disabled = true;
+  $('mangaHead').style.display = 'none';
+  $('chSub').textContent = '还没选漫画';
+  $('chapters').innerHTML = '<div class="empty" style="width:100%"><b>还没有可选择的章节</b>先在上方或左侧选择一本漫画</div>';
+  $('results').innerHTML = '<div class="empty"><b>找到想看的漫画</b>输入关键词搜索，或浏览站上最新内容</div>';
+  $('srcCount').textContent = '';
+  $('pager').style.display = 'none';
+  updateCount();
+}
+async function loadSources() {
+  try {
+    const d = await apiJson(await fetch('/api/sources'));
+    applySourceInfo(d);
+  } catch (e) {
+    $('optSource').innerHTML = '<option value="">源站列表读取失败</option>';
+  }
+}
+async function switchSource(id) {
+  if (!id) return;
+  const prev = SOURCE_INFO.active;
+  $('optSource').disabled = true;
+  try {
+    const d = await apiJson(await fetch('/api/sources/active', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id}),
+    }));
+    applySourceInfo(d);
+    resetMangaPick();
+    toast('已切换到「' + ($('optSource').selectedOptions[0] || {}).textContent + '」', 2000);
+    checkHealth(false);
+  } catch (e) {
+    $('optSource').value = prev;
+    toast('切换源站失败：' + e.message, 3500);
+  } finally {
+    $('optSource').disabled = false;
+  }
+}
+async function addSource() {
+  const base = prompt('新源站地址（例如 https://example.com）：', 'https://');
+  if (base == null) return;
+  if (!base.trim()) return toast('地址不能为空');
+  const name = prompt('给这个源站起个名字（可留空）：', '') || '';
+  try {
+    const d = await apiJson(await fetch('/api/sources', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: name.trim(), base: base.trim(), activate: true}),
+    }));
+    applySourceInfo(d);
+    resetMangaPick();
+    toast('已添加并切换到新源站', 2400);
+    checkHealth(false);
+  } catch (e) { toast('添加源站失败：' + e.message, 4000); }
+}
+async function removeSource() {
+  const cur = SOURCE_INFO.items.find(s => s.id === SOURCE_INFO.active) || {};
+  if (cur.builtin) return toast('内置源站不能删除');
+  if (!confirm('确定移除自定义源站「' + (cur.name || cur.id) + '」吗？\n不会删除已下载的漫画产物。')) return;
+  try {
+    const d = await apiJson(await fetch('/api/sources/' + encodeURIComponent(cur.id), {
+      method: 'DELETE',
+    }));
+    applySourceInfo(d);
+    resetMangaPick();
+    toast('已移除并切换到其它源站', 2200);
+    checkHealth(false);
+  } catch (e) { toast('移除源站失败：' + e.message, 3500); }
+}
 
 /* ---------------- 启动 ---------------- */
 (async function init() {
   syncSortBtn();
+  await loadSources();
   await checkHealth(false);
   const h = await (await fetch('/api/health?cookie=' + encodeURIComponent($('optCookie').value.trim()) + '&proxy=' + encodeURIComponent($('optProxy').value.trim()))).json();
   $('optLocalUrl').value = h.ocr.url;

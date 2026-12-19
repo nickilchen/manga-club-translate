@@ -58,6 +58,9 @@ pip install -r deploy/requirements-webapp.txt -r deploy/requirements-v3.txt
 
 `requirements-v3.txt` 主要多出：`onnxruntime`、`opencv-python-headless`、
 `segment-anything`、`torch`、`transformers`、`accelerate`、`safetensors`。
+Manga-ft v1.1 使用 **transformers 5.26 原生 PaddleOCR-VL**（模型仓库不带自定义
+`.py`，不要传 `trust_remote_code`），需要 `transformers>=5.26` / `torch>=2.6`；
+旧版 transformers 会给出明确的版本不足提示并自动回退 Qota。
 其中 `accelerate` 是 Tri-1.8B 用 `device_map="cpu"` 低内存加载所必需；分词器没带
 聊天模板时，代码会自动读取模型目录里的 `chat_template.jinja`。
 其中 `segment-anything` 只有用 SAM 时才需要；没装时流水线会自动回退笔画 mask

@@ -61,6 +61,7 @@ import manga18_translate as tr
 import manga_gpu
 import manga_pipeline as pipe
 import manga_reader as reader
+import site_sources
 import version as app_version
 
 HERE = Path(__file__).resolve().parent
@@ -75,6 +76,10 @@ if os.environ.get("MANGA_BASE"):
     core.BASE = os.environ["MANGA_BASE"].rstrip("/")
 
 OUT_DIR.mkdir(parents=True, exist_ok=True)
+# 多源站注册表：内置 fx / club + MANGA_SOURCES 环境变量 + 界面自定义，
+# 选中项写回 core.BASE / core.CDN，任务创建时再快照到 opts，切换源不影响在跑任务。
+SOURCES = site_sources.Registry(OUT_DIR / ".sources.json", initial_base=core.BASE)
+core.set_active_source(SOURCES.base(), SOURCES.cdn())
 
 app = FastAPI(title="manga-club-translate", docs_url="/api/docs")
 
@@ -261,6 +266,11 @@ def _make_options(job: Job) -> pipe.PipelineOptions:
         tr_jobs=int(o.get("tr_jobs") or 3),
         proxy=o.get("proxy") or "",
         cookie=o.get("cookie") or "",
+        source_id=o.get("source_id") or "",
+        source_name=o.get("source_name") or "",
+        source_base=o.get("source_base") or "",
+        source_cdn=o.get("source_cdn") or "",
+        source_kind=o.get("source_kind") or "",
         pack_cbz=bool(o.get("pack_cbz", True)),
         merge=bool(o.get("merge", True)),
         keep_images=bool(o.get("keep_images", True)),
@@ -314,6 +324,12 @@ def _run_job(job: Job) -> None:
             job.status = "done"
             if rep.failed_chapters:
                 job.error = f"{len(rep.failed_chapters)} 话失败（其余成功）"
+            else:
+                warned = [o for o in rep.outcomes if o.ok and o.warning]
+                if warned:
+                    job.error = "部分完成：" + "；".join(
+                        f"第 {core.fmt_chapter_number(o.chapter.number)} 话 {o.warning}"
+                        for o in warned[:4])
     except Exception as e:  # noqa: BLE001
         job.status = "failed"
         job.error = f"{type(e).__name__}: {e}"
@@ -408,11 +424,13 @@ def api_health(cookie: str = Query("", description="可选，cf_clearance 之类
     ck = (cookie or "") + "|" + (proxy or "")
     if ck != _SITE_CACHE.get("key") or cookie or proxy or now - float(_SITE_CACHE["at"]) > 60:
         try:
-            c = core.Client(cookie=cookie, proxy=proxy, timeout=12)
+            c = core.Client(cookie=cookie, proxy=proxy, timeout=6, retries=1)  # 探活要够快，不能拖住控制台
             html = c.get_text(core.BASE + "/")
+            # get_text 已识别 Cloudflare 挑战页/Error 1034 并抛错；能到这里的才算真通
             site.update(ok=True, detail=f"{len(html)} 字节")
+            site["mode"] = "curl_cffi" if getattr(c, "_curl_mod", None) is not None else "urllib"
         except core.SiteError as e:
-            site["detail"] = str(e).splitlines()[0]
+            site["detail"] = " · ".join(x.strip() for x in str(e).splitlines() if x.strip())[:300]
         except Exception as e:  # noqa: BLE001
             site["detail"] = f"{type(e).__name__}: {e}"
         _SITE_CACHE.update(at=now, key=ck, data=site)
@@ -468,6 +486,61 @@ def _llm_state() -> Dict[str, Any]:
         return {"ok": False, "detail": f"大模型模块异常：{type(e).__name__}: {e}"}
 
 
+# -- 多源站管理 --------------------------------------------------------
+def _switch_source(item: Dict[str, Any]) -> None:
+    core.set_active_source(item.get("base") or "", item.get("cdn") or "")
+    # 三个缓存都按 base 分键，但切换后旧源的结果不该继续展示 / 命中
+    pipe.BROWSE.clear()
+    pipe.CHAPTERS.clear()
+    _COVER_CACHE.clear()
+
+
+@app.get("/api/sources")
+def api_sources():
+    return SOURCES.snapshot()
+
+
+@app.post("/api/sources/active")
+async def api_sources_active(payload: dict):
+    key = str(payload.get("id") or payload.get("base") or "").strip()
+    if not key:
+        raise HTTPException(400, "缺少源站 id")
+    try:
+        item = SOURCES.activate(key)
+    except site_sources.SourceError as e:
+        raise HTTPException(404, str(e))
+    _switch_source(item)
+    return {"ok": True, **SOURCES.snapshot()}
+
+
+@app.post("/api/sources")
+async def api_sources_add(payload: dict):
+    try:
+        item = SOURCES.add(
+            name=str(payload.get("name") or ""),
+            base=str(payload.get("base") or payload.get("url") or ""),
+            cdn=str(payload.get("cdn") or ""),
+            kind=str(payload.get("kind") or ""),
+            activate=bool(payload.get("activate", False)))
+    except site_sources.SourceError as e:
+        raise HTTPException(400, str(e))
+    if item.get("id") == SOURCES.active_id():
+        _switch_source(item)
+    return {"ok": True, "item": item, **SOURCES.snapshot()}
+
+
+@app.delete("/api/sources/{sid}")
+def api_sources_del(sid: str):
+    was_active = sid == SOURCES.active_id()
+    try:
+        SOURCES.remove(sid)
+    except site_sources.SourceError as e:
+        raise HTTPException(400, str(e))
+    if was_active:
+        _switch_source(SOURCES.active_item())
+    return {"ok": True, **SOURCES.snapshot()}
+
+
 @app.get("/api/search")
 def api_search(q: str, limit: int = 24, cookie: str = "", proxy: str = ""):
     try:
@@ -485,18 +558,57 @@ def api_browse(page: int = 1, cookie: str = "", proxy: str = ""):
         raise HTTPException(502, f"列表拉取失败：{e}")
 
 
+def _cover_proxy_url(url: str, cookie: str = "", proxy: str = "") -> str:
+    if not url:
+        return ""
+    return ("/api/cover?url=" + quote(url, safe="")
+            + "&cookie=" + quote(cookie or "", safe="")
+            + "&proxy=" + quote(proxy or "", safe=""))
+
+
+def _manga_payload(info: core.MangaInfo, cookie: str = "", proxy: str = "") -> Dict[str, Any]:
+    """章节列表 + 源站预览所需信息（封面走代理、简介、来源站点）。"""
+    src = SOURCES.active_item()
+    cover = getattr(info, "cover", "") or ""
+    chapters = info.chapters or []
+    return {
+        "title": info.title, "url": info.url,
+        "slug": getattr(info, "slug", "") or "",
+        "cover": cover,
+        "cover_proxy": _cover_proxy_url(cover, cookie, proxy),
+        "description": getattr(info, "description", "") or "",
+        "total": len(chapters),
+        "declared": getattr(info, "declared_chapters", 0) or 0,
+        "first": chapters[0].label if chapters else "",
+        "latest": chapters[-1].label if chapters else "",
+        "source": {
+            "id": src.get("id") or "",
+            "name": src.get("name") or "",
+            "base": src.get("base") or "",
+            "kind": src.get("kind") or "",
+        },
+        "chapters": [{"number": c.number, "label": c.label, "url": c.url}
+                     for c in chapters],
+    }
+
+
 @app.get("/api/chapters")
 def api_chapters(url: str, cookie: str = "", proxy: str = ""):
     try:
         info = _pipeline(cookie, proxy).chapters(url)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(502, f"章节拉取失败：{e}")
-    return {"title": info.title, "url": info.url,
-            "cover": getattr(info, "cover", "") or "",
-            "total": len(info.chapters),
-            "declared": getattr(info, "declared_chapters", 0) or 0,
-            "chapters": [{"number": c.number, "label": c.label, "url": c.url}
-                         for c in info.chapters]}
+    return _manga_payload(info, cookie, proxy)
+
+
+@app.get("/api/preview/manga")
+def api_preview_manga(url: str, cookie: str = "", proxy: str = ""):
+    """源站漫画预览：封面 / 简介 / 章节范围，不下载任何图片。"""
+    try:
+        info = _pipeline(cookie, proxy).chapters(url)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"源站预览失败：{e}")
+    return _manga_payload(info, cookie, proxy)
 
 
 @app.post("/api/jobs")
@@ -508,9 +620,17 @@ async def api_create_job(payload: dict):
     if not chapters:
         raise HTTPException(400, "一话都没选")
     nums = sorted({float(n) for n in chapters})
+    opts = dict(payload.get("opts") or {})
+    src = SOURCES.active_item()
+    # 源站信息快照进任务：用户中途切源也不影响这一单的下载地址与产物映射
+    opts.setdefault("source_id", src.get("id") or "")
+    opts.setdefault("source_name", src.get("name") or "")
+    opts.setdefault("source_base", src.get("base") or "")
+    opts.setdefault("source_cdn", src.get("cdn") or "")
+    opts.setdefault("source_kind", src.get("kind") or "")
     job = Job(id=uuid.uuid4().hex[:10], url=url,
               title=(payload.get("title") or url).strip(),
-              chapters=nums, opts=payload.get("opts") or {})
+              chapters=nums, opts=opts)
     with JOBS_LOCK:
         JOBS[job.id] = job
     threading.Thread(target=_run_job, args=(job,), daemon=True,
@@ -866,17 +986,17 @@ def _img_ctype(data: bytes) -> str:
 @app.get("/api/cover")
 def api_cover(url: str, cookie: str = "", proxy: str = ""):
     """代理站点封面图给浏览器，绕开境外站直连/防盗链问题。"""
-    # 安全：只代理本站图片，绝不当开放代理用
-    if not url.startswith(core.BASE):
-        raise HTTPException(400, "只允许代理本站图片")
+    # 安全：只代理已登记源站（含各自 CDN）的图片，绝不当开放代理用
+    if not SOURCES.is_allowed_url(url):
+        raise HTTPException(400, "只允许代理已配置源站的图片")
     now = time.time()
     hit = _COVER_CACHE.get(url)
     if hit and now - hit[0] < 3600:
         data, ctype = hit[1], hit[2]
     else:
         try:
-            c = core.Client(cookie=cookie, proxy=proxy, timeout=12)
-            data = c.get_bytes(url, referer=core.BASE + "/")
+            c = core.Client(cookie=cookie, proxy=proxy, timeout=12, base=core.BASE)
+            data = c.get_image(url, referer=core.BASE + "/")
         except Exception as e:  # noqa: BLE001
             raise HTTPException(502, f"封面拉取失败：{e}")
         ctype = _img_ctype(data)

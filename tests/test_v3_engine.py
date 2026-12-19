@@ -590,3 +590,118 @@ def test_tri_translator_reports_missing_model(tmp_path):
     with pytest.raises(v3.V3Error) as ei:
         t.translate(["안녕"])
     assert "未下载" in str(ei.value) and "download tri" in str(ei.value)
+
+
+def test_from_pretrained_compat_old_and_new_transformers(monkeypatch):
+    """4.46 只认 torch_dtype，5.x 只认 dtype，按版本选对参数。"""
+    calls = []
+
+    class OldLoader:
+        @classmethod
+        def from_pretrained(cls, path, **kw):
+            calls.append(("old", kw))
+            assert "torch_dtype" in kw and "dtype" not in kw
+            return "old-model"
+
+    class NewLoader:
+        @classmethod
+        def from_pretrained(cls, path, **kw):
+            calls.append(("new", kw))
+            if "torch_dtype" in kw and "dtype" not in kw:
+                raise TypeError("LlamaForCausalLM.__init__() got an unexpected keyword argument 'torch_dtype'")
+            assert "dtype" in kw
+            return "new-model"
+
+    sentinel = object()
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (4, 46, 3))
+    assert v3._from_pretrained_compat(OldLoader, "m", dtype=sentinel, foo=1) == "old-model"
+    assert calls[0][1]["torch_dtype"] is sentinel
+
+    calls.clear()
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (5, 26, 0))
+    assert v3._from_pretrained_compat(NewLoader, "m", dtype=sentinel) == "new-model"
+    assert len(calls) == 1 and calls[0][1]["dtype"] is sentinel
+
+    # 版本探测失灵时仍可兜底换关键字
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (0, 0, 0))
+    assert v3._from_pretrained_compat(NewLoader, "m", dtype=sentinel) == "new-model"
+
+
+def test_manga_ft_uses_native_paddleocr_vl_not_remote_py(monkeypatch):
+    """微调仓库不带自定义 .py：旧版要给人话提示，新版走原生类不找远程文件。"""
+    src = (SRC / "manga_v3.py").read_text(encoding="utf-8")
+    assert "trust_remote_code=True)" not in src
+    assert "_check_manga_ft_runtime()" in src
+    assert "AutoModelForCausalLM.from_pretrained(" not in src
+    assert "_from_pretrained_compat(" in src
+
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (4, 46, 3))
+    with pytest.raises(RuntimeError) as ei:
+        v3._check_manga_ft_runtime()
+    assert "5.26" in str(ei.value) and "configuration_paddleocr_vl.py" in str(ei.value)
+    monkeypatch.setattr(v3, "_transformers_version", lambda: (5, 26, 0))
+    v3._check_manga_ft_runtime()
+
+
+def test_docker_runtime_matches_manga_ft_requirements():
+    """部署镜像版本必须满足 Manga-ft 原生 PaddleOCR-VL（torch2.6/transformers5.26）。"""
+    req = (ROOT / "deploy" / "requirements-all.txt").read_text(encoding="utf-8")
+    assert "transformers==5.26.0" in req
+    assert "torch==2.6.0" in req and "torchvision==0.21.0" in req
+    assert "4.46.3" not in req
+    for name in ("Dockerfile", "deploy/Dockerfile", "deploy/Dockerfile.gpu"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime" in text, name
+
+
+def test_v3_auto_backend_skips_dead_local_llm(monkeypatch):
+    """线上配置了本机 Ollama 但没启动：auto 要回落 NLLB/免费链，不能每页报错。"""
+    import manga_llm
+    import manga18_local_translate as lt
+
+    cfg = manga_llm.load_config({"provider": "ollama"})
+    assert cfg.is_local
+    monkeypatch.setattr(manga_llm, "load_config", lambda *a, **kw: cfg)
+    monkeypatch.setattr(lt, "have_engine", lambda: True)
+    logs = []
+    t = tr.Translator(None, tr.ApiConfig(), log=logs.append)
+    monkeypatch.setattr(t, "_local_llm_reachable", lambda base, timeout=1.2: False)
+    opt = tr.TranslateOptions(engine="v3", v3_translate="auto")
+    assert t._v3_translate_backend(opt) == "localmt"
+    # 结果缓存：后续页面不再探测、不再重复日志
+    assert any("未监听" in x for x in logs)
+    assert t._v3_translate_backend(opt) == "localmt"
+    assert sum("未监听" in x for x in logs) == 1
+
+    # 显式 llm 保持严格选择，不偷偷换后端
+    assert t._v3_translate_backend(tr.TranslateOptions(engine="v3", v3_translate="llm")) == "llm"
+
+
+def test_v3_auto_backend_uses_local_llm_when_alive(monkeypatch):
+    import manga_llm
+    cfg = manga_llm.load_config({"provider": "ollama"})
+    monkeypatch.setattr(manga_llm, "load_config", lambda *a, **kw: cfg)
+    t = tr.Translator(None, tr.ApiConfig())
+    monkeypatch.setattr(t, "_local_llm_reachable", lambda base, timeout=1.2: True)
+    assert t._v3_translate_backend(tr.TranslateOptions(engine="v3")) == "llm"
+
+
+def test_translate_folder_finalizes_tri_backend(monkeypatch, tmp_path):
+    """Tri 后端也要支持 translate_folder 收尾，回退常规引擎后不能整章崩溃。"""
+    from PIL import Image
+
+    folder = tmp_path / "ch-tri"
+    folder.mkdir()
+    Image.new("RGB", (100, 150), "white").save(folder / "001.png")
+    items = [{"box": [10, 10, 80, 40], "cls": "bubble", "score": 0.9,
+              "ko": "안녕", "src": "qota"}]
+    t = _make_translator(monkeypatch, items, render_marker=b"V3-RENDERED")
+    t._mt = v3.TriTranslator(str(tmp_path / "tri18b"))
+
+    rep = t.translate_folder(folder, tr.TranslateOptions(engine="v3"), fonts=None)
+
+    assert rep.ok_pages == 1
+    assert t._mt.flush() is None
+    assert t._mt.summary() == ""       # 本测试不加载真模型
+    t._mt._model = object()
+    assert "Tri-1.8B" in t._mt.summary()

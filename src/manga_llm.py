@@ -357,7 +357,8 @@ class LLMClient:
                 last = (f"连不上 {urllib.parse.urlsplit(self.cfg.base).netloc or self.cfg.base}："
                         f"{type(e).__name__}: {e}")
                 if self.cfg.is_local:
-                    last += "\n  本机模型服务没起来？Ollama：ollama serve；vLLM：见 docs/LLM_GPU.md"
+                    last += ("\n  本机模型服务没起来？Ollama：ollama serve；vLLM：见 docs/LLM_GPU.md"
+                             "\n  v3「自动」翻译后端会跳过未监听的本机 LLM，改用离线 NLLB / 免费链")
             if attempt < self.cfg.retries:
                 time.sleep(min(8.0, 0.8 * (2 ** (attempt - 1))) + random.random() * 0.3)
         raise LLMError(last or "大模型接口调用失败（未知原因）")

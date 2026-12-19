@@ -36,7 +36,7 @@ services:
       - "${WEB_PORT:-7860}:7860"
     environment:
       MANGA_TOKEN: "${MANGA_TOKEN:-}"
-      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18.club}"
       MANGA_OCR_URL: "http://ocr:8000"
       MANGA_OUT: "/data/outputs"
       MANGA_OCR_ENGINE: "${MANGA_OCR_ENGINE:-local}"

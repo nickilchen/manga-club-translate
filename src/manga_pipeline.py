@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 import threading
 import unicodedata
@@ -154,6 +155,12 @@ class PipelineOptions:
     proxy: str = ""
     cookie: str = ""
     timeout: float = 30.0
+    # 源站（为空时回落到 core 当前激活源）
+    source_id: str = ""
+    source_name: str = ""
+    source_base: str = ""
+    source_cdn: str = ""
+    source_kind: str = ""
 
     pack_cbz: bool = True           # 每话出一个 CBZ
     merge: bool = True              # 再合成一本合集
@@ -209,6 +216,7 @@ class ChapterOutcome:
     skipped_pages: int = 0
     from_cache: bool = False       # 成品已存在、整话跳过（断点续传）
     error: str = ""
+    warning: str = ""              # 部分下载/翻译失败但仍有可用产物
     cbz: Optional[Path] = None
     seconds: float = 0.0
 
@@ -225,6 +233,7 @@ class ChapterOutcome:
             "downloaded": self.downloaded,
             "from_cache": self.from_cache,
             "error": self.error,
+            "warning": self.warning,
             "cbz": str(self.cbz) if self.cbz else "",
             "seconds": round(self.seconds, 1),
         }
@@ -238,6 +247,8 @@ class PipelineReport:
     outcomes: List[ChapterOutcome] = field(default_factory=list)
     merged_cbz: Optional[Path] = None
     engine: str = ""
+    source_id: str = ""
+    source_base: str = ""
     seconds: float = 0.0
     stopped: bool = False
 
@@ -268,6 +279,10 @@ class PipelineReport:
         if self.failed_chapters:
             bits.append("失败：" + "、".join(
                 core.fmt_chapter_number(o.chapter.number) for o in self.failed_chapters[:6]))
+        warned = [o for o in self.outcomes if o.ok and o.warning]
+        if warned:
+            bits.append("部分完成：" + "、".join(
+                core.fmt_chapter_number(o.chapter.number) for o in warned[:6]))
         return "，".join(bits)
 
     def as_dict(self) -> dict:
@@ -276,6 +291,8 @@ class PipelineReport:
             "manga": self.manga,
             "url": self.url,
             "engine": self.engine,
+            "source_id": self.source_id,
+            "source_base": self.source_base,
             "out_dir": str(self.out_dir or ""),
             "seconds": round(self.seconds, 1),
             "stopped": self.stopped,
@@ -318,11 +335,17 @@ class Pipeline:
         self._fonts = None
 
     # -- 装配 ------------------------------------------------------------
+    def source_base(self) -> str:
+        return (self.opt.source_base or core.BASE).rstrip("/")
+
     def scraper(self) -> core.Manga18:
         if self._scraper is None:
             self._scraper = core.Manga18(
                 proxy=self.opt.proxy, cookie=self.opt.cookie,
-                timeout=self.opt.timeout, log=self.log)
+                timeout=self.opt.timeout, log=self.log,
+                base=self.source_base(),
+                cdn=self.opt.source_cdn or (core.CDN if not self.opt.source_base else ""),
+                kind=self.opt.source_kind or "")
         return self._scraper
 
     def translator(self) -> tr.Translator:
@@ -358,6 +381,7 @@ class Pipeline:
         o = self.opt
         return tr.TranslateOptions(
             mode=o.mode,
+            save_text=True,                  # 汉化同时产出可下载的 TXT 译文
             render=tr.RenderOptions(translate_sfx=not o.no_sfx),
             jobs=max(1, int(o.tr_jobs)),
             overwrite=bool(o.overwrite),
@@ -406,7 +430,7 @@ class Pipeline:
         上一页能出列表的路径会被记住，后面翻页直接命中，不再每次试四个。
         """
         page = max(1, int(page or 1))
-        base = core.BASE
+        base = self.source_base()
         # 凭证参与缓存键：换 Cookie/代理后必须重新打站点，不能命中之前
         # 无凭证时缓存的空列表（否则填了凭证还是"这页是缓存"，永远拉不到真站）
         cred = f"{self.opt.cookie or ''}|{self.opt.proxy or ''}"
@@ -419,7 +443,7 @@ class Pipeline:
 
     def _fetch_list(self, page: int) -> List[dict]:
         s = self.scraper()
-        base = core.BASE
+        base = self.source_base()
         # 真站用 /manhwa；manga18fx 等镜像用 /hot-manga、/manga-genre/manhwa、/manga
         paths = ["/list-manga", "/manga-list", "/manhwa", "/hot-manga",
                  "/manga-genre/manhwa", "/manga", "/"]
@@ -445,7 +469,7 @@ class Pipeline:
 
     def chapters(self, url_or_slug: str) -> core.MangaInfo:
         cred = f"{self.opt.cookie or ''}|{self.opt.proxy or ''}"
-        key = f"{core.BASE}|{url_or_slug}|{hash(cred)}"
+        key = f"{self.source_base()}|{url_or_slug}|{hash(cred)}"
         info, cached = CHAPTERS.fetch(
             key, lambda: self._load_manga(url_or_slug))
         if cached:
@@ -484,7 +508,9 @@ class Pipeline:
         o = self.opt
         root = o.out_root(info.title)
         rep = PipelineReport(manga=info.title, url=info.url, out_dir=root,
-                             engine=(o.engine or "local").lower())
+                             engine=(o.engine or "local").lower(),
+                             source_id=o.source_id or "",
+                             source_base=self.source_base())
         done_dir = root / DONE_DIR
 
         if not chapters:
@@ -503,6 +529,10 @@ class Pipeline:
             self.log("预演模式：不下载、不翻译、不写文件。")
             rep.seconds = time.time() - t0
             return rep
+
+        # 记录「这本书来自哪个源站、每个话号对应源站哪个章节地址」，书架据此
+        # 展示真实来源并校验话号映射；即使后面某话失败也不影响其它已选话。
+        self._write_manifest(info, chapters, root)
 
         if o.mode in ("overlay", "all") and not tr.have_pillow():
             raise tr.TranslateError("嵌字回图需要 Pillow：pip install pillow")
@@ -550,6 +580,8 @@ class Pipeline:
                     out.seconds = time.time() - c0
                     continue
                 if res.fail:
+                    _w = f"下载缺 {res.fail} 页"
+                    out.warning = (_w if not out.warning else out.warning + "；" + _w)
                     self.log(f"  △ 有 {res.fail} 页没下来（再跑一次会续传补齐）")
                 if not core._has_images(folder):
                     out.error = "下载完成但目录里没有图片"
@@ -558,6 +590,20 @@ class Pipeline:
                     continue
             else:
                 self.log("  已下载过，跳过下载")
+
+            # 即使本章命中旧下载无需重新下载，也补写/更新来源元数据，
+            # 保证书架能把「话号 ↔ 源站章节」对上（兼容旧产物首次重跑）。
+            core.write_json_file(folder / core.SOURCE_META_NAME, {
+                "title": info.title,
+                "manga_url": info.url,
+                "manga_slug": info.slug,
+                "number": ch.number,
+                "label": ch.label,
+                "slug": ch.slug,
+                "url": ch.url,
+                "source_base": self.source_base(),
+                "updated_at": int(time.time()),
+            })
 
             # 2) 翻译（识别 + 翻译 + 嵌字）
             try:
@@ -585,13 +631,15 @@ class Pipeline:
                 continue
             if page_rep.failed:
                 out.skipped_pages = len(page_rep.failed)
+                _w = f"翻译失败 {out.skipped_pages} 页"
+                out.warning = (_w if not out.warning else out.warning + "；" + _w)
                 self.log(f"  △ {out.pages} 页完成，{out.skipped_pages} 页失败")
                 for p in page_rep.failed[:3]:
                     self.log(f"      · 第 {p.index} 页：{p.error.splitlines()[0]}")
             else:
                 self.log(f"  √ {out.pages} 页 / {out.blocks} 条译文")
 
-            # 3) 单话成品
+            # 3) 单话成品（CBZ + 可下载的 TXT 译文）
             zh_dir = folder / tr.OUT_DIR_NAME
             if o.pack_cbz and zh_dir.is_dir():
                 try:
@@ -601,6 +649,15 @@ class Pipeline:
                     self.log(f"  → {out.cbz.relative_to(root)}")
                 except Exception as e:  # noqa: BLE001
                     self.log(f"  ! 打包失败：{e}")
+            txt_src = folder / tr.TEXT_NAME
+            if o.pack_cbz and txt_src.is_file():
+                try:
+                    done_dir.mkdir(parents=True, exist_ok=True)
+                    txt_dst = done_dir / (core.safe_name(ch.folder_name) + ".txt")
+                    shutil.copyfile(txt_src, txt_dst)
+                    self.log(f"  → {txt_dst.relative_to(root)}")
+                except OSError as e:
+                    self.log(f"  ! TXT 复制失败：{e}")
 
             out.seconds = time.time() - c0
             if not o.keep_images and zh_dir.is_dir():
@@ -619,6 +676,35 @@ class Pipeline:
         self.on_progress("完成", len(rep.outcomes), len(rep.outcomes))
         self.log(f"\n完成：{rep.summary()}（{rep.seconds:.0f}s）")
         return rep
+
+    # -- 来源清单 ----------------------------------------------------------
+    def _write_manifest(self, info: core.MangaInfo, chapters: Sequence[core.Chapter],
+                        root: Path) -> None:
+        """写/更新 `<漫画>/.manga.json`：源站 + 话号到源站章节地址的映射。"""
+        path = root / core.MANGA_META_NAME
+        data = core.read_json_file(path)
+        data.update({
+            "version": 1,
+            "title": info.title,
+            "url": info.url,
+            "slug": info.slug,
+            "cover": getattr(info, "cover", "") or "",
+            "source_id": self.opt.source_id or "",
+            "source_name": self.opt.source_name or "",
+            "source_base": self.source_base(),
+            "updated_at": int(time.time()),
+        })
+        cmap = data.get("chapters") if isinstance(data.get("chapters"), dict) else {}
+        for ch in chapters:
+            cmap[core.fmt_chapter_number(ch.number)] = {
+                "number": ch.number,
+                "label": ch.label,
+                "slug": ch.slug,
+                "url": ch.url,
+                "folder": ch.folder_name,
+            }
+        data["chapters"] = cmap
+        core.write_json_file(path, data)
 
     # -- 合集 ------------------------------------------------------------
     def _merge(self, rep: PipelineReport, root: Path,

@@ -6,7 +6,7 @@
 #   Dockerfile.v3 三个镜像的能力，且 GPU / CPU 机器都能直接跑：
 #
 #   GPU/CPU 自动选择的实现：
-#     1. 基础镜像自带 CUDA 12.1 + cuDNN 9 + torch（GPU 机器直接用）；
+#     1. 基础镜像自带 CUDA 12.4 + cuDNN 9 + torch 2.6（GPU 机器直接用）；
 #     2. 只装 onnxruntime-gpu —— 它同时提供 CUDAExecutionProvider 和
 #        CPUExecutionProvider，在没显卡的机器上自动走 CPU；
 #     3. 代码 manga_gpu.py 先用 nvidia-smi 探测物理显卡，没卡就把 backend
@@ -18,7 +18,7 @@
 # 启动（CPU 机器直接起，GPU 机器加 --gpus all 并装好 nvidia-container-toolkit）：
 #   docker compose -f deploy/docker-compose.yml up -d --build
 # ============================================================================
-FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+FROM pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

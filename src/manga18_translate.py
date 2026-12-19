@@ -1838,6 +1838,7 @@ def _pil_size(data: bytes) -> Optional[Tuple[int, int]]:
 @dataclass
 class TranslateOptions:
     mode: str = "overlay"            # overlay | text | json | all
+    save_text: bool = False          # 即使 overlay/只出图，也额外落盘 译文.txt
     render: RenderOptions = field(default_factory=RenderOptions)
     jobs: int = 3
     overwrite: bool = False          # 忽略缓存，全部重翻
@@ -2089,7 +2090,7 @@ class TranslateOptions:
 
     @property
     def want_text(self) -> bool:
-        return self.mode in ("text", "all")
+        return self.save_text or self.mode in ("text", "all")
 
     @property
     def want_json(self) -> bool:
@@ -2148,6 +2149,8 @@ class Translator:
         self._fonts_cache = None
         self._probed = False
         self._init_lock = threading.Lock()
+        self._v3_auto_backend = None    # v3 auto 选定后固定，避免逐页重探
+        self._v3_auto_lock = threading.Lock()
 
     # -- 引擎装配 ---------------------------------------------------------
     def _ocr_engine(self, opt: TranslateOptions):
@@ -2349,29 +2352,65 @@ class Translator:
             self._v3 = eng
             return eng
 
+    @staticmethod
+    def _local_llm_reachable(base: str, timeout: float = 1.2) -> bool:
+        """本机 LLM 服务是否在监听（只做 TCP 连接探测，不发推理请求）。
+
+        v3 的 auto 后端不能只看「配置里有 base/model」就选 llm：线上常见
+        MANGA_LLM_PROVIDER=ollama 但 Ollama 服务没起，选了 llm 会让整话在
+        第一页才失败。本机地址先探一下端口，不可用就自动退回 NLLB/免费链。
+        """
+        try:
+            p = urllib.parse.urlsplit(base)
+            host = p.hostname or ""
+            port = p.port or (443 if p.scheme == "https" else 80)
+            if not host:
+                return False
+            with socket.create_connection((host, int(port)), timeout=timeout):
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _v3_translate_backend(self, opt: TranslateOptions) -> str:
-        """v3 的翻译后端。auto = 有可用 LLM 就用 LLM，否则本机 NLLB，最后免费链。"""
+        """v3 的翻译后端。auto = 有可用 LLM 就用 LLM，否则本机 NLLB，最后免费链。
+
+        auto 只选一次并缓存：本机 LLM 必须端口可达；否则跳过并写一条原因，
+        避免每页重复日志 / 重复连接超时。显式选 llm 仍严格走 LLM（错误可见）。
+        """
         want = (opt.v3_translate or "auto").strip().lower()
         if want in ("llm", "localmt", "free", "tri"):
             return want
-        try:
-            import manga_llm
-            cfg = manga_llm.load_config(
-                {"provider": opt.llm_provider, "base": opt.llm_base,
-                 "key": opt.llm_key, "model": opt.llm_model,
-                 "proxy": self.cfg.proxy},
-                provider=opt.llm_provider)
-            if cfg.base and cfg.model and (cfg.key or cfg.is_local):
-                return "llm"
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            import manga18_local_translate as lt
-            if lt.have_engine():
-                return "localmt"
-        except Exception:  # noqa: BLE001
-            pass
-        return "free"
+        cached = self._v3_auto_backend
+        if cached:
+            return cached
+        with self._v3_auto_lock:
+            if self._v3_auto_backend:
+                return self._v3_auto_backend
+            backend = "free"
+            try:
+                import manga_llm
+                cfg = manga_llm.load_config(
+                    {"provider": opt.llm_provider, "base": opt.llm_base,
+                     "key": opt.llm_key, "model": opt.llm_model,
+                     "proxy": self.cfg.proxy},
+                    provider=opt.llm_provider)
+                if cfg.base and cfg.model and (cfg.key or cfg.is_local):
+                    if cfg.is_local and not self._local_llm_reachable(cfg.base):
+                        self.log(f"  · v3 自动翻译：本机大模型 {cfg.base} 未监听，"
+                                 f"跳过 LLM，改用离线 NLLB / 免费翻译链")
+                    else:
+                        backend = "llm"
+            except Exception as e:  # noqa: BLE001
+                self.log(f"  · v3 自动翻译：读取大模型配置失败（{type(e).__name__}: {e}）")
+            if backend != "llm":
+                try:
+                    import manga18_local_translate as lt
+                    if lt.have_engine():
+                        backend = "localmt"
+                except Exception:  # noqa: BLE001
+                    pass
+            self._v3_auto_backend = backend
+            return backend
 
     def _v3_translator(self, opt: TranslateOptions, backend: str):
         """按后端返回 translate(texts, src) -> list[str] 的可调用对象。"""

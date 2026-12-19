@@ -51,6 +51,9 @@ a = Analysis(
         (src + '/manga_gpu.py', '.'),
         (src + '/manga_llm.py', '.'),
         (src + '/manga_reader.py', '.'),
+        (src + '/site_sources.py', '.'),
+        (src + '/model_sources.py', '.'),
+        (src + '/manga_persist.py', '.'),
     ] + ocr_datas + ort_datas + tok_datas + cv2_datas + shp_datas + pc_datas,
     hiddenimports=[
         'webview',

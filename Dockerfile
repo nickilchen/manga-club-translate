@@ -6,7 +6,7 @@
 #   Dockerfile.v3 三个镜像的能力，且 GPU / CPU 机器都能直接跑：
 #
 #   GPU/CPU 自动选择的实现：
-#     1. 基础镜像自带 CUDA 12.1 + cuDNN 9 + torch（GPU 机器直接用）；
+#     1. 基础镜像自带 CUDA 12.4 + cuDNN 9 + torch 2.6（GPU 机器直接用）；
 #     2. 只装 onnxruntime-gpu —— 它同时提供 CUDAExecutionProvider 和
 #        CPUExecutionProvider，在没显卡的机器上自动走 CPU；
 #     3. 代码 manga_gpu.py 先用 nvidia-smi 探测物理显卡，没卡就把 backend
@@ -20,7 +20,7 @@
 #   docker compose -f deploy/docker-compose.yml up -d --build
 # 或 ModelScope Studio：根目录的 Dockerfile 会被自动识别，入口 src/webapp.py，端口 7860
 # ============================================================================
-FROM pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime
+FROM pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -73,7 +73,7 @@ ENV MANGA_OUT=/data/outputs \
     MANGA_V3_MODEL_DIR=/models/v3 \
     MANGA_OCR_ENGINE=localmt \
     MANGA_DEVICE=auto \
-    MANGA_BASE=https://manga18fx.com
+    MANGA_BASE=https://manga18.club
 
 RUN mkdir -p /data/outputs /models /models/v3
 VOLUME ["/data/outputs", "/models", "/models/v3"]

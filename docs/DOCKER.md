@@ -15,7 +15,7 @@ docker compose -f deploy/docker-compose.all.yml \
                -f deploy/docker-compose.all.gpu.yml up -d --build
 ```
 
-**自动选择的原理**：基础镜像自带 CUDA 12.1 + cuDNN 9 + torch，只装 `onnxruntime-gpu`（同时提供 CPU / CUDA 两种 provider）；代码 `manga_gpu.py` 先探测 `nvidia-smi`，有卡才把 CUDA 放第一位，没卡自动降级 CPU，无需改任何配置。排障时可用 `MANGA_DEVICE=cpu` 强制关 GPU。
+**自动选择的原理**：基础镜像自带 CUDA 12.4 + cuDNN 9 + torch 2.6，只装 `onnxruntime-gpu`（同时提供 CPU / CUDA 两种 provider）；代码 `manga_gpu.py` 先探测 `nvidia-smi`，有卡才把 CUDA 放第一位，没卡自动降级 CPU，无需改任何配置。排障时可用 `MANGA_DEVICE=cpu` 强制关 GPU。
 
 镜像约 8~10GB（含 torch + CUDA），模型不打进镜像：OCR / NLLB 挂载到 `../models`，v3 模型挂载到 `../src/models/v3`，首次使用自动下载、升级镜像不丢。依赖清单见 `deploy/requirements-all.txt`。
 
@@ -148,7 +148,7 @@ docker exec -it manga-ollama ollama pull qwen2.5:7b
 docker exec manga-webapp python -c "import manga_gpu;print(manga_gpu.describe())"
 ```
 
-GPU 镜像基于 `pytorch/pytorch:cuda12.1-cudnn9-runtime`，体积约 3GB，但省掉
+GPU 镜像基于 `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`，体积约 3GB，但省掉
 「onnxruntime-gpu 与 CUDA/cuDNN 版本对不上」的绝大多数坑。详见
 [LLM_GPU.md](LLM_GPU.md)。
 

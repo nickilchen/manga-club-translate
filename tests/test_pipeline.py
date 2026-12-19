@@ -338,6 +338,13 @@ class TestPipelineRun(unittest.TestCase):
         zh = root / "Chapter 1" / tr.OUT_DIR_NAME
         self.assertEqual(len(tr.list_page_images(zh, exclude_out=False)), 3)
 
+        # 每话同时产出可下载 TXT 译文，章节目录保留原文对照所需的原图
+        txt = done / "Chapter 1.txt"
+        self.assertTrue(txt.is_file())
+        self.assertTrue(txt.read_text(encoding="utf-8").strip())
+        self.assertTrue((root / "Chapter 1" / "001.jpg").is_file())
+        self.assertTrue((root / "Chapter 1" / core.SOURCE_META_NAME).is_file())
+
         # 报告
         rep_file = root / pipe.REPORT_NAME
         self.assertTrue(rep_file.is_file())

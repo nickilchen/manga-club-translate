@@ -18,7 +18,10 @@ pillow>=10.0
 segment-anything>=1.0
 
 # Manga-ft v1.1（拟声词 VLM，可选）与 Tri-1.8B（可选翻译模型）都走 transformers
-torch>=2.0
-transformers>=4.40
-accelerate>=0.30
-safetensors>=0.4
+# Manga-ft v1.1 用 transformers 5.26 原生 PaddleOCR-VL，需要 torch>=2.6
+torch>=2.6
+transformers>=5.26
+accelerate>=1.1
+safetensors>=0.8
+huggingface_hub>=2.4,<3.0
+tokenizers>=0.23.1,<0.24

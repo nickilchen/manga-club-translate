@@ -22,7 +22,7 @@ services:
       - "${WEB_PORT:-7860}:7860"
     environment:
       MANGA_TOKEN: "${MANGA_TOKEN:-}"
-      MANGA_BASE: "${MANGA_BASE:-https://manga18fx.com}"
+      MANGA_BASE: "${MANGA_BASE:-https://manga18.club}"
       MANGA_OUT: "/data/outputs"
       MANGA_DEVICE: "cuda"
       # NLLB 显存上限（MB）。24G 卡给 2G 足够；8G 卡建议 1536，避免和别的服务抢

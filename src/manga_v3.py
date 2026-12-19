@@ -73,6 +73,52 @@ else:
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
+
+def _transformers_version() -> tuple:
+    """当前 transformers 版本号元组（取不到按 0,0,0）。"""
+    try:
+        import importlib.metadata as md
+        ver = md.version("transformers")
+        return tuple(int(x) for x in re.findall(r"\d+", ver)[:3]) or (0, 0, 0)
+    except Exception:  # noqa: BLE001
+        return (0, 0, 0)
+
+
+def _from_pretrained_compat(loader, model_dir: str, *, dtype, **kwargs):
+    """兼容 transformers 新旧版本的 dtype 参数名。
+
+    transformers 5.x 用 ``dtype``；4.x 只认 ``torch_dtype``。按已装版本先选
+    正确参数名，避免先拿错参数把大权重加载一遍再 TypeError；同时保留兜底。
+    """
+    ver = _transformers_version()
+    order = (("dtype", "torch_dtype") if ver >= (5, 0, 0)
+             else ("torch_dtype", "dtype"))
+    last: Optional[Exception] = None
+    for i, key in enumerate(order):
+        kw = dict(kwargs)
+        kw[key] = dtype
+        try:
+            return loader.from_pretrained(model_dir, **kw)
+        except (TypeError, ValueError) as e:
+            last = e
+            msg = str(e)
+            if i + 1 < len(order) and (key in msg or "unexpected keyword" in msg):
+                continue
+            raise
+    if last is not None:
+        raise last
+
+
+def _check_manga_ft_runtime() -> None:
+    """Manga-ft v1.1 使用 transformers 原生 PaddleOCR-VL（config 由 5.26 生成）。"""
+    ver = _transformers_version()
+    if ver < (5, 26, 0):
+        s = ".".join(str(x) for x in ver) if any(ver) else "未安装"
+        raise RuntimeError(
+            f"当前 transformers {s} 不支持 Manga-ft v1.1（需要 >=5.26.0，"
+            f"原生 PaddleOCR-VL 架构；旧版缺 configuration_paddleocr_vl.py）")
+
+
 # --------------------------------------------------------------------------
 # 模型目录与清单
 # --------------------------------------------------------------------------
@@ -945,8 +991,13 @@ class V3Engine:
                 except Exception:  # noqa: BLE001
                     pass
                 d = str(self.dir / FT_REL)
-                model = AutoModelForImageTextToText.from_pretrained(
-                    d, dtype=torch.bfloat16, attn_implementation="sdpa").eval()
+                # 该微调仓库只放了权重/配置，没带自定义 .py；config.auto_map 指向
+                # 的 configuration_paddleocr_vl.py 实际在 transformers 5.x 原生实现。
+                # 不能传 trust_remote_code=True，否则会去找不存在的本地 .py 报错。
+                _check_manga_ft_runtime()
+                model = _from_pretrained_compat(
+                    AutoModelForImageTextToText, d, dtype=torch.bfloat16,
+                    attn_implementation="sdpa").eval()
                 proc = AutoProcessor.from_pretrained(d)
                 size = {"shortest_edge": proc.image_processor.size["shortest_edge"],
                         "longest_edge": 1280 * 28 * 28}
@@ -1381,8 +1432,9 @@ class TriTranslator:
                     "{% for m in messages %}{{'<|im_start|>' + m['role'] + '\\n' + "
                     "m['content'] + '<|im_end|>' + '\\n'}}{% endfor %}"
                     "{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}")
-            self._model = AutoModelForCausalLM.from_pretrained(
-                str(self.dir), device_map="cpu", dtype=torch.bfloat16).eval()
+            self._model = _from_pretrained_compat(
+                AutoModelForCausalLM, str(self.dir), dtype=torch.bfloat16,
+                device_map="cpu").eval()
             self.log(f"v3 翻译：Tri-1.8B 已加载（{self.dir}）")
 
     def translate(self, texts: Sequence[str], src: str = "ko") -> List[str]:
@@ -1403,6 +1455,13 @@ class TriTranslator:
                                          pad_token_id=self._tok.eos_token_id)
             out.append(self._tok.decode(o[0][len(inp[0]):], skip_special_tokens=True).strip())
         return out
+
+    def flush(self) -> None:
+        """对齐其他翻译后端接口。Tri 没有落盘缓存，无需操作。"""
+        return None
+
+    def summary(self) -> str:
+        return "本机翻译：Tri-1.8B（CPU）" if self._model is not None else ""
 
 
 # --------------------------------------------------------------------------

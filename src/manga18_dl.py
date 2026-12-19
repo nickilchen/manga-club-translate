@@ -85,6 +85,43 @@ JUNK_RE = re.compile(
 )
 
 DEFAULT_CONFIG_NAME = "manga18_config.json"
+SOURCE_META_NAME = ".source.json"      # 每话：来源话号 / 源站 / 原始 URL
+MANGA_META_NAME = ".manga.json"        # 每本：源站与「话号 ↔ 源站章节」映射
+
+
+def read_json_file(path: Path) -> dict:
+    try:
+        obj = json.loads(Path(path).read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_json_file(path: Path, obj: dict) -> None:
+    try:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(p)
+    except OSError:
+        pass
+
+
+def chapter_folder_name(chapter: "Chapter") -> str:
+    return "Chapter " + fmt_chapter_number(chapter.number)
+
+
+def set_active_source(base: str, cdn: str = "") -> None:
+    """切换当前源站（供 webapp 的源站注册表调用；Pipeline 仍可显式传入）。"""
+    global BASE, CDN
+    if base:
+        BASE = base.rstrip("/")
+    if cdn:
+        CDN = cdn.rstrip("/")
+    elif base:
+        host = host_of(base)
+        CDN = f"https://cdn.{host}" if host and not host.startswith("cdn.") else base
 
 
 def default_config_path() -> Path:
@@ -140,6 +177,21 @@ def clean_html_text(s: str) -> str:
     s = re.sub(r"<[^>]+>", " ", s or "")
     s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", '"')
     return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_description(html: str, limit: int = 600) -> str:
+    """漫画简介：优先 og:description / meta description，用于源站预览。"""
+    pats = (
+        r"""<meta\b[^>]+(?:property|name)\s*=\s*["'](?:og:description|description)["'][^>]+content\s*=\s*["']([^"']+)["']""",
+        r"""<meta\b[^>]+content\s*=\s*["']([^"']+)["'][^>]+(?:property|name)\s*=\s*["'](?:og:description|description)["']""",
+    )
+    for rx in pats:
+        m = re.search(rx, html or "", re.I | re.S)
+        if m:
+            text = clean_html_text(m.group(1))
+            if text:
+                return text[:limit]
+    return ""
 
 
 def fmt_chapter_number(n: float) -> str:
@@ -221,14 +273,23 @@ class Client:
         img_timeout: float = 20.0,
         img_retries: int = 2,
         log: Optional[Callable[[str], None]] = None,
+        base: str = "",
     ) -> None:
         self.timeout = timeout
         self.retries = max(1, int(retries))
         self.img_timeout = max(5.0, float(img_timeout))
         self.img_retries = max(1, int(img_retries))
         self.cookie = (cookie or "").strip()
+        self.base = (base or BASE).rstrip("/")
         self.log = log or (lambda msg: None)
         self._lock = threading.Lock()
+        self._tls = threading.local()
+        self._impersonate = (os.environ.get("MANGA_IMPERSONATE") or "chrome").strip() or "chrome"
+        try:
+            from curl_cffi import requests as _curl_requests
+            self._curl_mod = _curl_requests
+        except Exception:  # noqa: BLE001 —— 没装 curl_cffi 时退回 urllib
+            self._curl_mod = None
 
         handlers: List[urllib.request.BaseHandler] = []
         if proxy:
@@ -256,40 +317,84 @@ class Client:
             h["Cookie"] = self.cookie
         return h
 
+    def _curl(self):
+        """按线程复用一个模拟浏览器的 curl_cffi 会话（TLS/HTTP2 指纹接近真实 Chrome）。
+
+        Cloudflare 常按 TLS 指纹/HTTP 版本拦截标准库 urllib（返回 403 或校验页），
+        而普通浏览器正常。可用 MANGA_IMPERSONATE 指定指纹（如 chrome/safari/edge）。
+        没装 curl_cffi 时返回 None，自动退回 urllib。
+        """
+        mod = getattr(self, "_curl_mod", None)
+        if mod is None:
+            return None
+        sess = getattr(self._tls, "session", None)
+        if sess is None:
+            kw = {"impersonate": self._impersonate}
+            if self.proxy:
+                kw["proxies"] = {"http": self.proxy, "https": self.proxy}
+            try:
+                sess = mod.Session(trust_env=True, **kw)
+            except TypeError:
+                sess = mod.Session(**kw)
+            self._tls.session = sess
+        return sess
+
+    @staticmethod
+    def _challenge_hint(text: str) -> str:
+        """识别常见 Cloudflare 拦截页并给出可操作的原因；正常页面返回空串。"""
+        low = (text or "")[:4000].lower()
+        if "error 1034" in low or "edge ip restricted" in low:
+            return "Cloudflare Error 1034：当前服务出口 IP 被源站拒绝，请配置可用的 HTTP 代理或切换源站"
+        if "cf-challenge" in low or "challenge-platform" in low or "<title>just a moment" in low:
+            return "Cloudflare 人机校验拦截（HTTP 挑战页）；可在「设置 → Cookie」填 cf_clearance，或改用代理"
+        return ""
+
     def request(self, url: str, referer: str = "", binary: bool = False,
                 timeout: Optional[float] = None, retries: Optional[int] = None) -> bytes:
         accept = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8" if binary else ""
         to = float(timeout if timeout is not None else self.timeout)
         tries = max(1, int(retries if retries is not None else self.retries))
-        last_err: Optional[Exception] = None
+        last_err: object = ""
         for attempt in range(1, tries + 1):
-            req = urllib.request.Request(url, headers=self._headers(referer, accept))
+            code = 0
+            data = b""
             try:
-                with self.opener.open(req, timeout=to) as resp:
-                    return resp.read()
+                sess = self._curl()
+                if sess is not None:
+                    resp = sess.request("GET", url, headers=self._headers(referer, accept),
+                                        timeout=to, allow_redirects=True)
+                    code = int(resp.status_code)
+                    data = resp.content or b""
+                else:
+                    req = urllib.request.Request(url, headers=self._headers(referer, accept))
+                    with self.opener.open(req, timeout=to) as resp:
+                        return resp.read()
             except urllib.error.HTTPError as e:
+                code = int(e.code)
                 last_err = e
-                code = e.code
-                if code in (429, 500, 502, 503, 504, 520, 521, 522, 524):
-                    time.sleep(min(2.0 * attempt, 8.0))
-                    continue
-                if code in (401, 403):
-                    # 防盗链：换 Referer 再试
-                    if referer:
-                        referer = BASE + "/"
-                        time.sleep(0.6)
-                        continue
-                    raise SiteError(f"HTTP {code}（可能需要代理或站点要求验证）: {url}") from e
-                if code == 404:
-                    raise SiteError(f"HTTP 404，地址不存在: {url}") from e
+            except Exception as e:  # noqa: BLE001 —— 网络层错误、TLS/超时等统一重试
                 last_err = e
-                time.sleep(0.8 * attempt)
-            except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, OSError) as e:
-                last_err = e
-                reason = getattr(e, "reason", e)
+                reason = getattr(e, "reason", None) or str(e)
                 if attempt == 1:
                     self.log(f"  ! 连接失败（{reason}），正在重试…")
                 time.sleep(min(1.5 * attempt, 6.0))
+                continue
+            if 200 <= code < 400:
+                return data
+            last_err = code
+            if code in (429, 500, 502, 503, 504, 520, 521, 522, 524):
+                time.sleep(min(2.0 * attempt, 8.0))
+                continue
+            if code in (401, 403):
+                # 防盗链：换 Referer 再试
+                if referer:
+                    referer = self.base + "/"
+                    time.sleep(0.6)
+                    continue
+                raise SiteError(f"HTTP {code}（可能需要代理或站点要求验证）: {url}")
+            if code == 404:
+                raise SiteError(f"HTTP 404，地址不存在: {url}")
+            time.sleep(0.8 * attempt)
         raise SiteError(f"请求失败（已重试 {tries} 次）: {url}\n  最后错误: {last_err}")
 
     def get_bytes(self, url: str, referer: str = "") -> bytes:
@@ -297,12 +402,69 @@ class Client:
         return self.request(url, referer=referer, binary=True,
                             timeout=self.img_timeout, retries=self.img_retries)
 
+    @staticmethod
+    def _looks_like_html(data: bytes) -> bool:
+        head = (data or b"")[:512].lstrip().lower()
+        return head.startswith((b"<!doctype", b"<html", b"<head", b"<body", b"<?xml")) \
+            or b"<html" in head or b"just a moment" in head or b"cf-challenge" in head
+
+    def get_image(self, url: str, referer: str = "",
+                  alt_urls: Sequence[str] = ()) -> bytes:
+        """下载图片；CDN 返回 200+HTML（防盗链/人机校验）时换 Referer 与镜像主机重试。
+
+        日志里的「返回的是网页而不是图片」大多是 CDN 对某个 Referer 返回了拦截页，
+        同一地址换个 Referer 或同路径备用主机常能直接拿到图，不能一次失败就丢页。
+        """
+        tries: List[Tuple[str, str]] = []
+        refs: List[str] = []
+        pr = urllib.parse.urlparse(referer or "")
+        origin_ref = f"{pr.scheme}://{pr.netloc}/" if pr.scheme and pr.netloc else ""
+        for r in (referer, origin_ref, self.base + "/"):
+            if r and r not in refs:
+                refs.append(r)
+        for u in [url] + list(alt_urls):
+            if u and u not in [x[0] for x in tries]:
+                for r in refs[:3]:
+                    tries.append((u, r))
+        last = ""
+        for i, (u, ref) in enumerate(tries):
+            try:
+                data = self.get_bytes(u, referer=ref)
+            except SiteError as e:
+                last = str(e).splitlines()[0]
+                continue
+            if data and len(data) >= 64 and not self._looks_like_html(data):
+                return data
+            last = ("返回的是网页而不是图片（可能被拦截/需要验证）"
+                    if self._looks_like_html(data) else "图片内容为空或过短")
+            if i + 1 < len(tries):
+                time.sleep(min(0.25 * (i % 3 + 1), 0.8))
+        raise SiteError(f"{last}（已重试 {len(tries)} 次）: {url}")
+
     def get_text(self, url: str, referer: str = "") -> str:
         raw = self.request(url, referer=referer)
-        return _decode(raw)
+        text = _decode(raw)
+        hint = self._challenge_hint(text)
+        if hint:
+            raise SiteError(f"{hint}: {url}")
+        return text
 
     def exists(self, url: str, referer: str = "") -> bool:
         """只发 HEAD，判断图片在不在（探测 CDN 页码规律时用，避免白下整张图）。"""
+        sess = self._curl()
+        if sess is not None:
+            try:
+                r = sess.request("HEAD", url,
+                                 headers=self._headers(referer, "image/avif,image/webp,image/*,*/*;q=0.8"),
+                                 timeout=self.img_timeout, allow_redirects=True)
+                code = int(r.status_code)
+                if 200 <= code < 400:
+                    return True
+                if code in (401, 403):
+                    return self._exists_get(url, referer)
+                return False
+            except Exception:  # noqa: BLE001 —— 探测失败就当不存在
+                return False
         req = urllib.request.Request(url, method="HEAD",
                                      headers=self._headers(referer, "image/avif,image/webp,image/*,*/*;q=0.8"))
         try:
@@ -317,7 +479,16 @@ class Client:
 
     def _exists_get(self, url: str, referer: str) -> bool:
         """HEAD 被拒（有些 CDN 不允许 HEAD）时，退回 GET 只取 1 字节。"""
-        req = urllib.request.Request(url, headers=self._headers(referer or BASE + "/",
+        sess = self._curl()
+        if sess is not None:
+            try:
+                h = self._headers(referer or self.base + "/", "image/avif,image/webp,image/*,*/*;q=0.8")
+                h["Range"] = "bytes=0-0"
+                r = sess.request("GET", url, headers=h, timeout=self.img_timeout, allow_redirects=True)
+                return 200 <= int(r.status_code) < 400
+            except Exception:  # noqa: BLE001
+                return False
+        req = urllib.request.Request(url, headers=self._headers(referer or self.base + "/",
                                                                 "image/avif,image/webp,image/*,*/*;q=0.8"))
         req.add_header("Range", "bytes=0-0")
         try:
@@ -379,7 +550,16 @@ _JS_REL_RE = re.compile(
 )
 
 
-def _score_image(url: str) -> int:
+def _source_host_set(base: str = "", cdn: str = "") -> set:
+    out = {"manga18.club", "cdn.manga18.club", "manga18fx.com", "cdn.manga18fx.com"}
+    for u in (base, cdn, BASE, CDN):
+        h = host_of(u)
+        if h:
+            out.add(h)
+    return out
+
+
+def _score_image(url: str, base: str = "", cdn: str = "") -> int:
     """给候选图片打分，用来筛掉站点素材。"""
     if not url:
         return -99
@@ -389,8 +569,9 @@ def _score_image(url: str) -> int:
     if re.search(r"\.(" + EXT_ALT + r")(?:[?#]|$)", url, re.I):
         score += 2
     h = host_of(url)
-    if h.endswith("manga18.club") or h.endswith("manga18fx.com"):  # 本站 / CDN 同域（含镜像图床）
-        score += 4
+    hosts = _source_host_set(base, cdn)
+    if any(h == x or h.endswith("." + x) for x in hosts):
+        score += 4                           # 当前源站 / 已知 CDN 域（兼容自定义镜像）
     elif h:
         score -= 2                           # 第三方域名（统计、广告）
     if re.search(r"/(?:chapter|chap|ch|chapters|page|scan|view|comic)s?/", url, re.I):
@@ -452,10 +633,10 @@ def raw_candidates(html: str, page_url: str) -> List[str]:
     return uniq
 
 
-def _score_candidates(urls: Sequence[str]) -> List[str]:
+def _score_candidates(urls: Sequence[str], base: str = "", cdn: str = "") -> List[str]:
     """先按素材规则粗筛，粗筛后为空就放宽一档。"""
-    strong = [u for u in urls if _score_image(u) >= 3]
-    return strong or [u for u in urls if _score_image(u) > 0]
+    strong = [u for u in urls if _score_image(u, base, cdn) >= 3]
+    return strong or [u for u in urls if _score_image(u, base, cdn) > 0]
 
 
 # --------------------------------------------------------------------------
@@ -591,6 +772,90 @@ def _is_clean_run(items: Sequence[Tuple[int, str, Optional[int]]], min_count: in
     return len(nums) / max(1, span) >= 0.8
 
 
+_CHAPTER_SEG_RE = re.compile(r"^(?:chapter|chap|ch)[-_]?([0-9]+(?:\.[0-9]+)?)$", re.I)
+
+
+def _num_token(s: str) -> Optional[float]:
+    """章节 slug 里的数字：`chapter-79` / `79` / `148-5` -> 79 / 79 / 148.5。"""
+    s = (s or "").strip()
+    if not re.fullmatch(r"[0-9]+(?:[.-][0-9]+)?", s):
+        return None
+    try:
+        return float(s.replace("-", "."))
+    except ValueError:
+        return None
+
+
+def chapter_number_from_url(url: str) -> Optional[float]:
+    """从章节页地址提取话号（只认末段，避免把漫画 slug 里的数字误当话号）。"""
+    try:
+        parts = [p for p in urllib.parse.urlparse(url or "").path.split("/") if p]
+    except Exception:
+        return None
+    if not parts:
+        return None
+    last = parts[-1]
+    m = _CHAPTER_SEG_RE.match(last)
+    if m:
+        return _num_token(m.group(1))
+    return _num_token(last)
+
+
+def _image_dir_chapter_num(url: str) -> Optional[float]:
+    """从图片所在目录里提取显式章节号；没有显式标记返回 None。"""
+    try:
+        parts = [p for p in urllib.parse.urlparse(url or "").path.split("/") if p]
+    except Exception:
+        return None
+    if parts and re.search(r"\.(" + EXT_ALT + r")$", parts[-1], re.I):
+        parts = parts[:-1]
+    for seg in reversed(parts):
+        m = _CHAPTER_SEG_RE.match(seg)
+        if m:
+            return _num_token(m.group(1))
+        # 纯数字目录仅认紧邻文件名的最后一层，避免把域名/年份当章节
+        if seg and re.fullmatch(r"[0-9]{1,5}(?:[.-][0-9]{1,3})?", seg) and seg == parts[-1]:
+            n = _num_token(seg)
+            if n is not None:
+                return n
+    return None
+
+
+def chapter_url_mismatch(img_url: str, page_url: str) -> bool:
+    """图片目录明确指向另一话时返回 True（例如选 79 却拿到 chapter-1 的图）。
+
+    只在两边都带显式章节标记且整数话号不同时判冲突，避免误伤 79 / 79-2
+    （某些站用 -2 表示同一话的下一页组）或没有章节目录的 CDN 布局。
+    """
+    want = chapter_number_from_url(page_url)
+    got = _image_dir_chapter_num(img_url)
+    if want is None or got is None:
+        return False
+    return int(want) != int(got)
+
+
+def _canonical_url(html: str, page_url: str) -> str:
+    """页面声明的规范地址（canonical / og:url），没有返回空串。"""
+    m = re.search(
+        r"""<link\b[^>]+rel\s*=\s*["'][^"']*canonical[^"']*["'][^>]*>""", html, re.I)
+    tag = m.group(0) if m else ""
+    hm = re.search(r"""href\s*=\s*["']([^"']+)["']""", tag, re.I) if tag else None
+    if not hm:
+        # 属性顺序反过来也认
+        m = re.search(
+            r"""<link\b[^>]+href\s*=\s*["']([^"']+)["'][^>]+rel\s*=\s*["'][^"']*canonical""",
+            html, re.I)
+        hm = m if m else None
+    if hm:
+        return absolutize(hm.group(1), page_url)
+    m = re.search(
+        r"""<meta\b[^>]+property\s*=\s*["']og:url["'][^>]+content\s*=\s*["']([^"']+)["']""",
+        html, re.I)
+    if m:
+        return absolutize(m.group(1), page_url)
+    return ""
+
+
 def select_page_images(urls: Sequence[str], page_url: str = "") -> List[str]:
     """从候选里挑出真正的漫画内页。
 
@@ -602,7 +867,14 @@ def select_page_images(urls: Sequence[str], page_url: str = "") -> List[str]:
       · 站点素材   —— 散落在几十个各不相同的目录里，每组只有一两张
     所以按目录分组，优先取「目录和当前章节地址最对得上、且编号连续」的那一组。
     都对不上时退回纯编号判断，仍不符合就原样返回（不误切）。
+
+    先剔除目录章节号与当前页明确冲突的候选（选 79 话却拿到 chapter-1 的图），
+    防止站点把推荐章节/旧数组混进页面时整章静默下错。
     """
+    if page_url:
+        urls = [u for u in urls if not chapter_url_mismatch(u, page_url)]
+    if not urls:
+        return []
     if len(urls) < 5:
         return list(urls)
     groups = group_by_dir(urls)
@@ -634,50 +906,55 @@ def select_page_images(urls: Sequence[str], page_url: str = "") -> List[str]:
     return list(urls)
 
 
-def collect_image_candidates(html: str, page_url: str) -> List[str]:
+def collect_image_candidates(html: str, page_url: str, base: str = "",
+                             cdn: str = "") -> List[str]:
     """捞图片 + 过滤 + 切出正文内页。
 
     Base64 数组优先级最高：它是站点「明确声明」的内页清单，比从 HTML 里
     猜出来的候选可靠得多（页面上还挂着推荐位缩略图，猜容易猜错）。
     只有解析不出 Base64 时，才回退到扫描 HTML。
     """
-    b64 = _score_candidates(decode_base64_images(html, page_url))
+    b64 = _score_candidates(decode_base64_images(html, page_url), base, cdn)
     if len(b64) >= 2:
         return select_page_images(b64, page_url)
     if len(b64) == 1:
-        return b64
+        return [] if chapter_url_mismatch(b64[0], page_url) else b64
 
-    return select_page_images(_score_candidates(raw_candidates(html, page_url)), page_url)
+    return select_page_images(
+        _score_candidates(raw_candidates(html, page_url), base, cdn), page_url)
 
 
-def analyze_candidates(html: str, page_url: str) -> dict:
+def analyze_candidates(html: str, page_url: str, base: str = "",
+                       cdn: str = "") -> dict:
     """给 probe 用的诊断信息：候选数量、目录分组情况、最终选中了哪些。"""
     b64 = decode_base64_images(html, page_url)
     uniq = raw_candidates(html, page_url)
-    scored = _score_candidates(uniq)
-    chosen = collect_image_candidates(html, page_url)
+    scored = _score_candidates(uniq, base, cdn)
+    chosen = collect_image_candidates(html, page_url, base, cdn)
     groups = sorted(group_by_dir(scored).items(), key=lambda kv: -len(kv[1]))
     return {"b64": b64, "raw": len(uniq), "scored": len(scored), "chosen": chosen, "groups": groups}
 
 
-def _json_image_urls(obj, page_url: str = "", acc: Optional[List[str]] = None) -> List[str]:
+def _json_image_urls(obj, page_url: str = "", acc: Optional[List[str]] = None,
+                     base: str = "", cdn: str = "") -> List[str]:
     """递归遍历 JSON，收集其中的图片地址。"""
     if acc is None:
         acc = []
     if isinstance(obj, str):
         s = unescape_url(obj)
-        if re.search(r"\.(" + EXT_ALT + r")(?:[?#]|$)", s, re.I) or _score_image(s) >= 3:
+        if (re.search(r"\.(" + EXT_ALT + r")(?:[?#]|$)", s, re.I)
+                or _score_image(s, base, cdn) >= 3):
             acc.append(absolutize(s, page_url))
     elif isinstance(obj, dict):
         for v in obj.values():
-            _json_image_urls(v, page_url, acc)
+            _json_image_urls(v, page_url, acc, base, cdn)
     elif isinstance(obj, (list, tuple)):
         for v in obj:
-            _json_image_urls(v, page_url, acc)
+            _json_image_urls(v, page_url, acc, base, cdn)
     return acc
 
 
-def _api_candidates(html: str, page_url: str) -> List[str]:
+def _api_candidates(html: str, page_url: str, base: str = "") -> List[str]:
     """从内联 JS / data 属性里嗅探可能的 AJAX 接口。"""
     found: List[str] = []
 
@@ -695,13 +972,14 @@ def _api_candidates(html: str, page_url: str) -> List[str]:
             found.append(absolutize(s, page_url))
 
     # 常见猜测
+    src_base = (base or BASE).rstrip("/")
     for v in ids.values():
         found += [
-            f"{BASE}/api/chapter/{v}",
-            f"{BASE}/api/chapter/{v}/images",
-            f"{BASE}/chapter/{v}/images",
-            f"{BASE}/ajax/chapter/{v}",
-            f"{BASE}/ajax/images/{v}",
+            f"{src_base}/api/chapter/{v}",
+            f"{src_base}/api/chapter/{v}/images",
+            f"{src_base}/chapter/{v}/images",
+            f"{src_base}/ajax/chapter/{v}",
+            f"{src_base}/ajax/images/{v}",
         ]
 
     # data-* 属性里的接口
@@ -760,22 +1038,31 @@ def is_chapter_url(url: str) -> bool:
     return bool(re.search(rf"/{_MANGA_KIND}/[^/?#]+/[^/?#]+", url or ""))
 
 
-def _image_hosts(page_url: str) -> List[str]:
+def _image_hosts(page_url: str, cdn: str = "") -> List[str]:
     """图片可能挂在哪些主机上。
 
     正式站是 cdn.manga18.club；但镜像站/自建站常把图片放在同域，
     所以当页面不在 manga18.club 上时，优先试它自己的主机。
+    源站配置里另外给了 CDN 时也一并探测（多源站/自定义图床）。
     注意用 netloc 而不是 hostname —— 要保留端口（本机/自建站常带端口）。
     """
     p = urllib.parse.urlparse(page_url)
     netloc = (p.netloc or "").lower()
     host = host_of(page_url)
+    own = f"{p.scheme or 'https'}://{netloc}" if netloc else ""
+    out: List[str] = []
     if netloc and not host.endswith("manga18.club"):
-        return [f"{p.scheme or 'https'}://{netloc}"]
-    return [CDN]
+        out.append(own)
+    elif netloc:
+        out.append(CDN)
+    if cdn and cdn.rstrip("/") not in out:
+        out.append(cdn.rstrip("/"))
+    if not out:
+        out.append(CDN)
+    return out
 
 
-def cdn_dir_candidates(chapter_url: str) -> List[str]:
+def cdn_dir_candidates(chapter_url: str, cdn: str = "") -> List[str]:
     """按 CDN 的目录规律，推出这一章内页可能所在的目录（末尾带 /）。
 
     实测规律（Secret Class / chapter-317）：
@@ -798,7 +1085,7 @@ def cdn_dir_candidates(chapter_url: str) -> List[str]:
             names.append(tail)
 
     dirs: List[str] = []
-    for base in _image_hosts(chapter_url):
+    for base in _image_hosts(chapter_url, cdn):
         for n in names:
             for mid in ("chapters", ""):
                 d = f"{base}/manga/{slug}/{mid + '/' if mid else ''}{n}/"
@@ -835,6 +1122,7 @@ def parse_chapters(html: str, manga_url: str) -> List[Chapter]:
 
     for raw_href, inner in _iter_chapter_links(html):
         href = absolutize(raw_href, manga_url)
+        href, _frag = urllib.parse.urldefrag(href)
         mm = re.search(rf"/{_MANGA_KIND}/([^/?#]+)/([^/?#]+)", href)
         if not mm or mm.group(1) != slug:
             continue
@@ -919,11 +1207,11 @@ def parse_manga_title(html: str, fallback: str = "") -> str:
     return fallback or "manga"
 
 
-def parse_cover(html: str, page_url: str) -> str:
+def parse_cover(html: str, page_url: str, base: str = "", cdn: str = "") -> str:
     m = re.search(r"<meta[^>]+property=[\"']og:image[\"'][^>]+content=[\"']([^\"']+)[\"']", html, re.I)
     if m:
         return absolutize(m.group(1), page_url)
-    for cand in collect_image_candidates(html, page_url):
+    for cand in collect_image_candidates(html, page_url, base, cdn):
         if "cover" in cand.lower():
             return cand
     return ""
@@ -943,6 +1231,8 @@ class MangaInfo:
     # 页面自己声明的总话数（"共 320 话" 这种）。解析到的比它少，说明列表是
     # 分页/懒加载的，得让用户知道，别以为「这本只有 12 话」。
     declared_chapters: int = 0
+    # 源站简介（og:description / meta description）；用于控制台漫画预览。
+    description: str = ""
 
     def __post_init__(self) -> None:
         if self.chapters is None:
@@ -952,9 +1242,11 @@ class MangaInfo:
 _SEARCH_PARAMS = ("q", "keyword", "query", "s", "search", "title", "name")
 
 
-def _search_items_from_json(data, page_url: str = BASE) -> List[dict]:
+def _search_items_from_json(data, page_url: str = "") -> List[dict]:
     """把接口返回的 JSON 尽量映射成 [{title,url,cover}]。"""
     items: List[dict] = []
+    p = urllib.parse.urlparse(page_url or "")
+    base = (f"{p.scheme}://{p.netloc}" if p.scheme and p.netloc else BASE).rstrip("/")
 
     def walk(node):
         if isinstance(node, dict):
@@ -978,7 +1270,8 @@ def _search_items_from_json(data, page_url: str = BASE) -> List[dict]:
             if title and url:
                 if not url.startswith("http"):
                     if "/" not in url:
-                        url = f"{BASE}/manhwa/{url}"
+                        kind = "manga" if "manga18fx" in base else "manhwa"
+                        url = f"{base}/{kind}/{url}"
                     else:
                         url = absolutize(url, page_url)
                 items.append({"title": title, "url": absolutize(url, page_url), "cover": absolutize(cover, page_url)})
@@ -1041,11 +1334,18 @@ def _search_items_from_html(html: str, page_url: str) -> List[dict]:
 
 
 class Manga18:
-    """面向 manga18.club 的抓取器。"""
+    """面向 manga18.club / manga18fx 及自定义镜像的抓取器。"""
 
-    def __init__(self, client: Optional[Client] = None, log: Optional[Callable[[str], None]] = None, **kw) -> None:
+    def __init__(self, client: Optional[Client] = None, log: Optional[Callable[[str], None]] = None,
+                 base: str = "", cdn: str = "", kind: str = "", **kw) -> None:
         self.log = log or (lambda msg: None)
-        self.client = client or Client(log=self.log, **kw)
+        self.base = (base or getattr(client, "base", "") or BASE).rstrip("/")
+        self.cdn = (cdn or "").rstrip("/")
+        if client is not None and isinstance(client, Client) and not client.base:
+            client.base = self.base
+        self.kind = (kind or "").strip().lower() or (
+            "manga" if "manga18fx" in self.base else "manhwa")
+        self.client = client or Client(log=self.log, base=self.base, **kw)
 
     # -- 搜索 ------------------------------------------------------------
     def search(self, keyword: str, limit: int = 20) -> List[dict]:
@@ -1056,9 +1356,9 @@ class Manga18:
 
         # 1) JSON 接口
         for p in _SEARCH_PARAMS:
-            url = f"{BASE}/search?{p}={q}"
+            url = f"{self.base}/search?{p}={q}"
             try:
-                body = self.client.get_text(url, referer=BASE + "/")
+                body = self.client.get_text(url, referer=self.base + "/")
             except SiteError:
                 continue
             data = _try_json(body)
@@ -1074,10 +1374,10 @@ class Manga18:
         # 2) HTML 搜索页兜底
         for path in (f"/search?q={q}", f"/?s={q}", f"/list-manga?q={q}", f"/list-manga?title={q}"):
             try:
-                body = self.client.get_text(BASE + path, referer=BASE + "/")
+                body = self.client.get_text(self.base + path, referer=self.base + "/")
             except SiteError:
                 continue
-            items = _search_items_from_html(body, BASE + path)
+            items = _search_items_from_html(body, self.base + path)
             if items:
                 return items[:limit]
         return []
@@ -1085,17 +1385,18 @@ class Manga18:
     # -- 漫画信息 / 章节 --------------------------------------------------
     def load_manga(self, url_or_slug: str, with_chapters: bool = True) -> MangaInfo:
         url = self._normalize_manga_url(url_or_slug)
-        html = self.client.get_text(url, referer=BASE + "/")
+        html = self.client.get_text(url, referer=self.base + "/")
         slug = manga_slug_from_url(url)
         info = MangaInfo(
             title=parse_manga_title(html, fallback=slug),
             url=url,
             slug=slug,
-            cover=parse_cover(html, url),
+            cover=parse_cover(html, url, self.base, self.cdn),
         )
         if with_chapters:
             info.chapters = parse_chapters(html, url)
             info.declared_chapters = parse_declared_chapters(html)
+            info.description = parse_description(html)
         if info.chapters:
             self.log(f"共 {len(info.chapters)} 章："
                      f"第 {fmt_chapter_number(info.chapters[0].number)} ~ "
@@ -1110,8 +1411,10 @@ class Manga18:
         slug = manga_slug_from_url(url)
         return MangaInfo(
             title=parse_manga_title(html, fallback=slug),
-            url=url, slug=slug, cover=parse_cover(html, url),
+            url=url, slug=slug, cover=parse_cover(html, url, self.base, self.cdn),
             chapters=parse_chapters(html, url),
+            declared_chapters=parse_declared_chapters(html),
+            description=parse_description(html),
         )
 
     def _normalize_manga_url(self, url_or_slug: str) -> str:
@@ -1121,12 +1424,12 @@ class Manga18:
         if s.startswith("http"):
             return s
         if re.search(rf"/{_MANGA_KIND}/", s):
-            return absolutize(s, BASE)
+            return absolutize(s, self.base)
         if is_chapter_url(s):  # 传了章节地址 -> 取漫画地址
-            return absolutize(s, BASE)
+            return absolutize(s, self.base)
         # 镜像站（如 manga18fx）自带 /manga/ 路径，沿用它的路径段
-        kind = "manga" if "manga18fx" in BASE else "manhwa"
-        return f"{BASE}/{kind}/{s.strip('/')}"
+        kind = self.kind or ("manga" if "manga18fx" in self.base else "manhwa")
+        return f"{self.base}/{kind}/{s.strip('/')}"
 
     # -- 图片列表 --------------------------------------------------------
     def chapter_images(
@@ -1136,10 +1439,16 @@ class Manga18:
         always_dump: bool = False,
     ) -> Tuple[List[str], str]:
         """返回 (图片地址列表, 来源说明)。多级回退，尽量不依赖固定选择器。"""
-        chapter_url = absolutize(chapter_url, BASE)
-        html = self.client.get_text(chapter_url, referer=BASE + "/")
+        chapter_url = absolutize(chapter_url, self.base)
+        html = self.client.get_text(chapter_url, referer=self.base + "/")
+        # 有些镜像/防盗链会把章节请求跳到首页或别的章节；canonical 指向
+        # 另一话时直接拒绝，不能把旧章节的图片存成用户选的那一话。
+        canon = _canonical_url(html, chapter_url)
+        if canon and is_chapter_url(canon) and chapter_url_mismatch(canon, chapter_url):
+            raise SiteError(
+                f"站点返回的章节与请求不符：请求 {chapter_url}，页面指向 {canon}")
 
-        rep = analyze_candidates(html, chapter_url)
+        rep = analyze_candidates(html, chapter_url, self.base, self.cdn)
         imgs = rep["chosen"]
         if rep["b64"]:
             self.log(f"  Base64 内页清单解出 {len(rep['b64'])} 页")
@@ -1151,7 +1460,7 @@ class Manga18:
             return imgs, ("Base64" if rep["b64"] else "HTML")
 
         # 内联 JS 里嗅探 AJAX 接口
-        cands = _api_candidates(html, chapter_url)
+        cands = _api_candidates(html, chapter_url, self.base)
         for api in cands:
             try:
                 body = self.client.get_text(api, referer=chapter_url)
@@ -1160,31 +1469,35 @@ class Manga18:
             urls: List[str] = []
             data = _try_json(body)
             if data is not None:
-                urls = select_page_images(_score_candidates(_json_image_urls(data, chapter_url)))
+                urls = select_page_images(_score_candidates(
+                    _json_image_urls(data, chapter_url, base=self.base, cdn=self.cdn),
+                    self.base, self.cdn), chapter_url)
             if not urls:
-                urls = collect_image_candidates(body, api)
+                urls = collect_image_candidates(body, api, self.base, self.cdn)
             if urls:
                 return urls, f"AJAX:{api}"
 
         # 引用脚本里再找一次
         for m in re.finditer(r"""<script[^>]+src\s*=\s*["']([^"']+)["']""", html, re.I):
             js_url = absolutize(m.group(1), chapter_url)
-            if not host_of(js_url).endswith("manga18.club"):
+            if not host_of(js_url).endswith(("manga18.club", "manga18fx.com")):
                 continue
             try:
                 js = self.client.get_text(js_url, referer=chapter_url)
             except SiteError:
                 continue
-            for api in _api_candidates(js, chapter_url):
+            for api in _api_candidates(js, chapter_url, self.base):
                 try:
                     body = self.client.get_text(api, referer=chapter_url)
                 except SiteError:
                     continue
                 data = _try_json(body)
                 if data is not None:
-                    urls = select_page_images(_score_candidates(_json_image_urls(data, chapter_url)))
+                    urls = select_page_images(_score_candidates(
+                        _json_image_urls(data, chapter_url, base=self.base, cdn=self.cdn),
+                        self.base, self.cdn), chapter_url)
                 else:
-                    urls = collect_image_candidates(body, api)
+                    urls = collect_image_candidates(body, api, self.base, self.cdn)
                 if urls:
                     return urls, f"AJAX(js):{api}"
 
@@ -1204,12 +1517,33 @@ class Manga18:
             "  可加 --dump-html 导出页面源码，或先用 `probe` 子命令排查。"
         )
 
+    def image_alternates(self, url: str, page_url: str = "") -> List[str]:
+        """同一张图在源站/CDN 备用主机上的同路径地址。"""
+        p = urllib.parse.urlparse(url or "")
+        if not p.path:
+            return []
+        out: List[str] = []
+        for host in _image_hosts(page_url or url, self.cdn):
+            cand = urllib.parse.urlunparse((urllib.parse.urlparse(host).scheme or "https",
+                                            urllib.parse.urlparse(host).netloc,
+                                            p.path, p.params, p.query, ""))
+            if cand != url and cand not in out:
+                out.append(cand)
+        # 页面主机本身也试一次（有时 CDN 拦但源站同路径可出图）
+        pb = urllib.parse.urlparse(self.base)
+        if pb.netloc and pb.netloc != p.netloc:
+            cand = urllib.parse.urlunparse((pb.scheme or "https", pb.netloc,
+                                            p.path, p.params, p.query, ""))
+            if cand not in out:
+                out.append(cand)
+        return out
+
     def _probe_cdn_pages(self, chapter_url: str, max_pages: int = 400) -> List[str]:
         """按 CDN 目录规律探测内页：先确定「目录 + 补零位数 + 扩展名」，再顺序试探。
 
         连续 3 页探测不到就认为该章结束 —— 容忍个别缺页。
         """
-        for d in cdn_dir_candidates(chapter_url):
+        for d in cdn_dir_candidates(chapter_url, self.cdn):
             for width in (2, 3):
                 for ext in ("jpg", "webp", "png"):
                     first = f"{d}{1:0{width}d}.{ext}"
@@ -1316,7 +1650,13 @@ class Downloader:
             return res
 
         res.total = len(imgs)
-        self.log(f"[{chapter.label}] 解析到 {res.total} 页（来源：{src}）")
+        self.log(f"[{chapter.label}] 解析到 {res.total} 页（来源：{src} · {chapter.url}）")
+        bad = [u for u in imgs if chapter_url_mismatch(u, chapter.url)]
+        if bad:
+            res.error = (f"解析出的内页与所选章节不符（{chapter.url}）：{bad[0]}；"
+                         "已拒绝下载，避免把别话图片存成这一话")
+            self.log(f"  × {res.error}")
+            return res
         if dry_run:
             res.ok = res.total
             return res
@@ -1324,6 +1664,37 @@ class Downloader:
         folder = self.out_root / safe_name(manga.title) / safe_name(chapter.folder_name)
         res.folder = folder
         folder.mkdir(parents=True, exist_ok=True)
+
+        # 来源映射：同一话号若换了源/URL（旧数据可能下错内容），清掉旧图重下
+        old_meta = read_json_file(folder / SOURCE_META_NAME)
+        if old_meta.get("url") and old_meta.get("url") != chapter.url and not self.overwrite:
+            self.log(f"  ! 第 {fmt_chapter_number(chapter.number)} 话来源地址已变，清理旧缓存重下")
+            for p in list(folder.iterdir()):
+                if p.is_file() and p.suffix.lower().lstrip(".") in IMG_EXT:
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+            zh_old = folder / "_zh"
+            if zh_old.is_dir():
+                for p in zh_old.iterdir():
+                    if p.is_file() and p.suffix.lower().lstrip(".") in IMG_EXT:
+                        try:
+                            p.unlink()
+                        except OSError:
+                            pass
+        write_json_file(folder / SOURCE_META_NAME, {
+            "title": manga.title,
+            "manga_url": manga.url,
+            "manga_slug": manga.slug,
+            "number": chapter.number,
+            "label": chapter.label,
+            "slug": chapter.slug,
+            "url": chapter.url,
+            "source_base": getattr(self.s, "base", "") or BASE,
+            "pages_total": len(imgs),
+            "updated_at": int(time.time()),
+        })
 
         done = 0
         failed: List[str] = []
@@ -1335,7 +1706,9 @@ class Downloader:
                     if p.is_file() and p.stat().st_size > 64:
                         return idx, True, "skip"
             try:
-                data = self.s.client.get_bytes(url, referer=chapter.url)
+                data = self.s.client.get_image(
+                    url, referer=chapter.url,
+                    alt_urls=self.s.image_alternates(url, chapter.url))
                 if not data or len(data) < 64:
                     raise SiteError("内容为空")
                 if data[:1] == b"<":

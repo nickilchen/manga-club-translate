@@ -184,7 +184,7 @@ body.manage .mini-act{display:flex}
   color:var(--ink2);cursor:pointer}
 #drawer .ci:hover{background:var(--bg3)}
 #drawer .ci.on{background:rgba(91,140,255,.14);color:#a9c2ff}
-#drawer .ci .no{font-variant-numeric:tabular-nums;min-width:42px;color:var(--ink3)}
+#drawer .ci .no{font-variant-numeric:tabular-nums;min-width:72px;color:var(--ink3)}
 #drawer .ci.on .no{color:#8aa9ff}
 #drawer .ci .tag{margin-left:auto;font-size:10px;color:var(--ok);border:1px solid rgba(53,192,127,.35);
   padding:1px 5px;border-radius:4px}
@@ -289,7 +289,7 @@ body.manage .mini-act{display:flex}
   </button>
   <div class="ttl"><b id="barTitle">书架</b><span id="barSub">已汉化的漫画都在这里</span></div>
   <div class="tools">
-    <button class="tbtn" id="btnVariant" title="切换原文/译文">译文</button>
+    <button class="tbtn" id="btnVariant" title="切换译文 / 对照源站原画">对照原画</button>
     <button class="tbtn" id="btnMode" title="切换阅读模式">条漫</button>
     <button class="tbtn wide" id="btnZoomOut" title="缩小">−</button>
     <button class="tbtn wide" id="btnZoomIn" title="放大">＋</button>
@@ -335,7 +335,7 @@ body.manage .mini-act{display:flex}
   <div id="pager">
     <div class="ptools">
       <button class="pt" id="ptChapters">目录</button>
-      <button class="pt" id="ptVariant">译文</button>
+      <button class="pt" id="ptVariant">对照原画</button>
       <button class="pt" id="ptMode">条漫</button>
     </div>
     <div class="prow">
@@ -425,6 +425,20 @@ function chapterOf(n) {
   const v = Number(n);
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
+// 优先显示源站章节名（流水线写入 .manga.json / .source.json 的映射）；
+// 旧产物没有映射时仍退回「第 N 话」，不影响阅读。
+function chapterLabel(n) {
+  const ch = S.detail && (S.detail.chapters || []).find(c => Math.abs(c.number - Number(n)) < 1e-6);
+  if (ch && ch.label) {
+    if (/^chapter\s+/i.test(ch.label)) return '第 ' + chapterOf(n) + ' 话 · ' + ch.label;
+    return ch.label;
+  }
+  return '第 ' + chapterOf(n) + ' 话';
+}
+function variantButtonText() {
+  if (!S.zhAvailable) return '原文';
+  return S.variant === 'zh' ? '对照原画' : '看译文';
+}
 // 手机竖屏/横屏（短边 < 500）不放「双页」：两页挤在一起只有指甲盖大
 function allowDouble() {
   return Math.min(window.innerWidth, window.innerHeight) >= 500;
@@ -436,7 +450,7 @@ function syncPagerTools() {
   const pv = $('ptVariant'), pm = $('ptMode'), pc = $('ptChapters');
   if (!pv || !pm || !pc) return;
   pv.style.display = S.online ? 'none' : '';
-  pv.textContent = S.variant === 'zh' ? '译文' : '原文';
+  pv.textContent = variantButtonText();
   pv.classList.toggle('on', S.variant === 'zh');
   pv.disabled = !S.zhAvailable;
   pc.style.display = S.detail ? '' : 'none';
@@ -711,10 +725,12 @@ function enterReader(data, page) {
   $('btnChapters').style.display = S.detail ? '' : 'none';
   $('btnZoomIn').style.display = '';
   $('btnZoomOut').style.display = '';
-  $('btnVariant').textContent = S.variant === 'zh' ? '译文' : '原文';
+  $('btnVariant').textContent = variantButtonText();
   $('btnVariant').classList.toggle('on', S.variant === 'zh');
   $('btnVariant').disabled = !S.zhAvailable;
   if (!S.zhAvailable && !S.online) $('btnVariant').title = '这一话没有译文，看的是原文';
+  else if (S.zhAvailable && !S.online) $('btnVariant').title = S.variant === 'zh'
+    ? '切到源站原画，对照译文效果' : '切回中文译文';
   $('barTitle').textContent = data.title || S.title;
   const chMeta = S.detail ? S.detail.chapters.find(c => Math.abs(c.number - data.chapter) < 1e-6) : null;
   const totalPages = chMeta ? chMeta.pages : 0;
@@ -723,10 +739,10 @@ function enterReader(data, page) {
     sub = S.pages.length + ' 页 · 在线直读';
   } else if (data.translated && totalPages > S.pages.length) {
     // 只汉化了一部分：明确告诉用户「译文 3 / 共 22 页」，否则会以为丢页了
-    sub = '第 ' + chapterOf(data.chapter) + ' 话 · 译文 ' + S.pages.length + ' / 共 ' + totalPages + ' 页';
+    sub = chapterLabel(data.chapter) + ' · 译文 ' + S.pages.length + ' / 共 ' + totalPages + ' 页';
   } else {
-    sub = '第 ' + chapterOf(data.chapter) + ' 话 · ' + S.pages.length + ' 页' +
-          (data.translated ? ' · 中文' : ' · 原文');
+    sub = chapterLabel(data.chapter) + ' · ' + S.pages.length + ' 页' +
+          (data.translated ? ' · 译文' : ' · 源站原画');
   }
   $('barSub').textContent = sub;
   document.title = (data.title || '阅读') + ' · 在线看漫画';
@@ -808,9 +824,9 @@ function endNavHtml() {
   const prev = pos > 0 ? chs[pos - 1] : null;
   const next = pos >= 0 && pos < chs.length - 1 ? chs[pos + 1] : null;
   const cur = pos >= 0 ? chs[pos] : null;
-  let h = '<div>第 ' + chapterOf(S.chapter) + ' 话看完了';
+  let h = '<div>' + chapterLabel(S.chapter) + ' 看完了';
   if (cur && S.variant === 'zh' && cur.pages > S.pages.length) {
-    h += '（译文只完成 ' + S.pages.length + ' / ' + cur.pages + ' 页，点「原文」可看全部）';
+    h += '（译文只完成 ' + S.pages.length + ' / ' + cur.pages + ' 页，点「对照原画」可看全部）';
   }
   h += '</div><div class="btns">';
   if (prev) h += '<button class="btn" data-act="prev">← 第 ' + chapterOf(prev.number) + ' 话</button>';
@@ -1059,13 +1075,13 @@ async function setVariant(v) {
                          '&chapter=' + S.chapter + '&variant=' + v);
   const keep = S.idx;
   S.pages = data.pages; S.variant = data.variant;
-  $('btnVariant').textContent = S.variant === 'zh' ? '译文' : '原文';
+  $('btnVariant').textContent = variantButtonText();
   $('btnVariant').classList.toggle('on', S.variant === 'zh');
   const meta = S.detail ? S.detail.chapters.find(c => Math.abs(c.number - S.chapter) < 1e-6) : null;
   $('barSub').textContent = (meta && data.translated && meta.pages > S.pages.length)
-    ? ('第 ' + chapterOf(S.chapter) + ' 话 · 译文 ' + S.pages.length + ' / 共 ' + meta.pages + ' 页')
-    : ('第 ' + chapterOf(S.chapter) + ' 话 · ' + S.pages.length + ' 页' +
-       (data.translated ? ' · 中文' : ' · 原文'));
+    ? (chapterLabel(S.chapter) + ' · 译文 ' + S.pages.length + ' / 共 ' + meta.pages + ' 页')
+    : (chapterLabel(S.chapter) + ' · ' + S.pages.length + ' 页' +
+       (data.translated ? ' · 译文' : ' · 源站原画'));
   syncPagerTools();
   buildStage(); bindStage();
   showPage(Math.min(keep, S.pages.length - 1), true);
@@ -1114,12 +1130,14 @@ async function delChapter(n) {
 function renderDrawer() {
   const list = $('dwList');
   $('dwTitle').textContent = S.title;
-  list.innerHTML = (S.detail.chapters || []).map(c =>
-    '<div class="ci' + (Math.abs(c.number - S.chapter) < 1e-6 ? ' on' : '') +
-    '" data-n="' + c.number + '"><span class="no">' + chapterOf(c.number) + '</span>' +
-    '<span>' + c.pages + ' 页</span>' + (c.has_zh ? '<span class="tag">中文</span>' : '') +
-    '<button class="ch-del" data-delch="' + c.number + '">删</button></div>'
-  ).join('');
+  list.innerHTML = (S.detail.chapters || []).map(c => {
+    const lb = c.label || ('Chapter ' + chapterOf(c.number));
+    const extra = (c.source_url || '') ? ' title="' + esc(c.source_url) + '"' : '';
+    return '<div class="ci' + (Math.abs(c.number - S.chapter) < 1e-6 ? ' on' : '') +
+      '" data-n="' + c.number + '"' + extra + '><span class="no">' + esc(lb) + '</span>' +
+      '<span>' + c.pages + ' 页</span>' + (c.has_zh ? '<span class="tag">中文</span>' : '') +
+      '<button class="ch-del" data-delch="' + c.number + '">删</button></div>';
+  }).join('');
   list.querySelectorAll('.ci').forEach(el => {
     el.onclick = e => {
       if (e.target.dataset.delch) return;

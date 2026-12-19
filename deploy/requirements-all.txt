@@ -5,7 +5,7 @@
 #   1. GPU/CPU 自动选择靠「只装 onnxruntime-gpu」实现——它自带 CPUExecutionProvider，
 #      代码 manga_gpu.py 先用 nvidia-smi 探测，没卡就自动走 CPU，有卡才用 CUDA EP。
 #      onnxruntime(CPU) 与 onnxruntime-gpu 不能共存，所以这里只列后者。
-#   2. torch / CUDA / cuDNN 由基础镜像 pytorch/pytorch:2.4.0-cuda12.1-cudnn9-runtime 提供，
+#   2. torch / CUDA / cuDNN 由基础镜像 pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime 提供，
 #      与 onnxruntime-gpu>=1.17 要求的 CUDA 12 + cuDNN 9 对齐，不在这里重复安装。
 #   3. rapidocr / argostranslate 会自行拉 CPU 版 onnxruntime / torch，必须 --no-deps
 #      安装后在 Dockerfile 里手动补齐它们真正需要的依赖（见 Dockerfile 注释）。
@@ -14,6 +14,7 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 requests>=2.31
+curl_cffi>=0.7
 beautifulsoup4>=4.12
 lxml>=5.0
 python-multipart>=0.0.9
@@ -26,15 +27,15 @@ numpy>=1.26,<3
 tokenizers>=0.15
 
 # ---- v3.2 整页流水线：SAM / Manga-ft(VLM) / Tri-1.8B / LaMa ----
-# 版本必须与基础镜像的 torch 2.4.0 / torchvision 0.19.0 对齐：
-#   accelerate>=1.0 会强制 torch>=2.6，把 torch 升到 2.16 并与 torchvision 0.19
-#   错配，运行时报 "operator torchvision::nms does not exist"，VLM 链路直接挂。
-#   实测 transformers 4.46.3 + accelerate 0.34.2 与 torch 2.4.0 共存正常。
-torch==2.4.0
-torchvision==0.19.0
-transformers==4.46.3
-accelerate==0.34.2
+# Manga-ft v1.1 是 transformers 5.26 生成的 PaddleOCR-VL 架构（仓库本身不带
+# 自定义 .py，靠 transformers 原生支持），必须与基础镜像 torch 2.6.0 /
+# torchvision 0.21.0 对齐；不要再降到 4.46（会报缺 configuration_paddleocr_vl.py）。
+torch==2.6.0
+torchvision==0.21.0
+transformers==5.26.0
+accelerate>=1.1.0,<2.0
+tokenizers>=0.23.1,<0.24
 segment-anything>=1.0
-safetensors>=0.4
-huggingface_hub>=0.23,<1.0
+safetensors>=0.8
+huggingface_hub>=2.4.0,<3.0
 sentencepiece>=0.2

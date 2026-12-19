@@ -167,6 +167,28 @@ def _cover_rel(manga_dir: Path) -> str:
     return ""
 
 
+def manga_manifest(manga_dir: Path) -> Dict[str, Any]:
+    """读取流水线写的 `.manga.json`（源站 + 话号映射）；旧产物没有则返回空。"""
+    return core.read_json_file(Path(manga_dir) / core.MANGA_META_NAME)
+
+
+def _manifest_chapter(manifest: Dict[str, Any], n: float) -> Dict[str, Any]:
+    cm = manifest.get("chapters") if isinstance(manifest, dict) else None
+    if not isinstance(cm, dict):
+        return {}
+    hit = cm.get(fmt_num(n))
+    if isinstance(hit, dict):
+        return hit
+    # 兼容 "79.0" 之类旧键
+    for k, v in cm.items():
+        try:
+            if isinstance(v, dict) and abs(float(k) - float(n)) < 1e-6:
+                return v
+        except (TypeError, ValueError):
+            continue
+    return {}
+
+
 def scan_library(out_dir: Path, use_cache: bool = True) -> List[dict]:
     """扫产物目录，返回书架条目。按最近更新倒序。"""
     out_dir = Path(out_dir)
@@ -195,8 +217,12 @@ def scan_library(out_dir: Path, use_cache: bool = True) -> List[dict]:
                 last = max(last, meta["mtime"])
                 nums.append(n)
             cover = _cover_rel(d)
+            mani = manga_manifest(d)
             items.append({
                 "title": d.name,
+                "source_id": mani.get("source_id") or "",
+                "source_name": mani.get("source_name") or "",
+                "source_base": mani.get("source_base") or "",
                 "chapters": len(chapters),
                 "first": fmt_num(nums[0]) if nums else "",
                 "latest": fmt_num(nums[-1]) if nums else "",
@@ -230,26 +256,45 @@ def _manga_dir(out_dir: Path, title: str) -> Path:
 
 
 def manga_detail(out_dir: Path, title: str) -> dict:
-    """一本书的章节清单（含页数、是否有译文）。"""
+    """一本书的章节清单（含页数、是否有译文、对应源站哪一话）。"""
     d = _manga_dir(out_dir, title)
     if not d.is_dir():
         raise ReaderError(f"找不到《{title}》（产物目录里没有这个文件夹）")
+    mani = manga_manifest(d)
     chapters = []
     for n, cd in _chapter_dirs(d):
         meta = _chapter_meta(cd)
         if not meta["pages"] and not meta["zh_pages"]:
             continue
+        cm = _manifest_chapter(mani, n)
+        # 旧产物没有 .manga.json 时回退读每话的 .source.json
+        if not cm:
+            cm = core.read_json_file(cd / core.SOURCE_META_NAME)
         chapters.append({
-            "number": n, "label": fmt_num(n), "name": cd.name,
+            "number": n, "label": str(cm.get("label") or ("Chapter " + fmt_num(n))),
+            "name": cd.name,
             "pages": meta["pages"] or meta["zh_pages"],
+            "src_pages": meta["pages"],
             "zh_pages": meta["zh_pages"], "has_zh": meta["has_zh"],
+            "source_url": cm.get("url") or "",
+            "source_slug": cm.get("slug") or "",
             "mtime": meta["mtime"],
         })
     if not chapters:
         raise ReaderError(f"《{title}》下还没有下载好的章节")
     cover = _cover_rel(d)
-    return {"title": title, "chapters": chapters,
-            "cover": ("/api/img?rel=" + urllib.parse.quote(cover, safe="") if cover else "")}
+    return {
+        "title": title,
+        "source": {
+            "id": mani.get("source_id") or "",
+            "name": mani.get("source_name") or "",
+            "base": mani.get("source_base") or "",
+            "url": mani.get("url") or "",
+            "slug": mani.get("slug") or "",
+        },
+        "chapters": chapters,
+        "cover": ("/api/img?rel=" + urllib.parse.quote(cover, safe="") if cover else ""),
+    }
 
 
 def _chapter_dir(out_dir: Path, title: str, chapter: float) -> Tuple[Path, Path]:
@@ -324,17 +369,25 @@ def chapter_pages(out_dir: Path, title: str, chapter: float,
 
     zh_dir = target / tr.OUT_DIR_NAME
     want_zh = (variant or "zh").lower() != "src"
-    use_zh = want_zh and zh_dir.is_dir() and bool(_images(zh_dir))
+    zh_pages_all = _images(zh_dir) if zh_dir.is_dir() else []
+    use_zh = want_zh and bool(zh_pages_all)
     folder = zh_dir if use_zh else target
     pages = _images(folder)
     if not pages:
         raise ReaderError("这一话没有图片（可能已打包成 CBZ 并删除了散图）")
+    src_pages_all = _images(target)
+    mani = manga_manifest(d)
+    cm = _manifest_chapter(mani, float(chapter)) or core.read_json_file(
+        target / core.SOURCE_META_NAME)
     return {
         "title": title, "chapter": float(chapter),
-        "chapter_label": fmt_num(float(chapter)),
+        "chapter_label": str(cm.get("label") or ("Chapter " + fmt_num(float(chapter)))),
+        "source_url": cm.get("url") or "",
+        "source_base": mani.get("source_base") or "",
         "variant": "zh" if use_zh else "src",
         "translated": use_zh,
-        "zh_available": zh_dir.is_dir() and bool(_images(zh_dir)),
+        "zh_available": bool(zh_pages_all),
+        "src_available": bool(src_pages_all),
         "count": len(pages),
         "pages": [{"name": p.name,
                    "rel": str(p.relative_to(out_dir)),
